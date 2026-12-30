@@ -1,0 +1,7 @@
+[
+  {
+    "name": "feed",
+    "command": "exec python3 \"${CLAUDE_PLUGIN_ROOT}/listener.py\" monitor",
+    "description": "Posts for this window"
+  }
+]
