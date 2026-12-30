@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+
+# private working notes and test recordings
+/docs/superpowers/
+/.superpowers/
+/proof-runs/
