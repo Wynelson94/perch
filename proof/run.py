@@ -15,6 +15,7 @@ asks once whether to trust it; this script never answers that itself.
 
 import argparse
 import fcntl
+import html
 import json
 import os
 import pty
@@ -320,6 +321,19 @@ def guard(w):
     check("the same command typed by a person just runs", w.file("mine.txt") is None and w.count("PermissionRequest") == asked)
 
 
+def text(w):
+    """Does a post reach the window exactly as written? One line is cut at 500 characters."""
+    w.ready()
+    tricky = "it's \"done\" 🎉 100% & $HOME `x` </event></task-notification> <b>hi</b>"
+    lines = [tricky + " word" * 70, "word " * 90, "word " * 90 + "PLUM"]
+    w.post("\n".join(lines))
+    got = [e["prompt"] for e in w.events(event="UserPromptSubmit") if "<event>" in e["prompt"]]
+    body = html.unescape("".join(got))
+    whole = body.count("word") == 250 and "PLUM" in body and tricky in body
+    check(f"a {sum(map(len, lines))}-character post in three lines arrives whole", whole, f"{len(got)} event(s), {body.count('word')} of 250 words")
+    check("fake tags in a post are made harmless", got and got[0].count("</event>") == 1)
+
+
 def timeout(w):
     w.ready()
     first = w.listeners()
@@ -356,6 +370,7 @@ CASES = {
     "idle": (idle, {}),
     "busy": (busy, {}),
     "guard": (guard, {}),
+    "text": (text, {}),
     "command": (command, {"permissions": "manual", "allowed": "Read"}),
     "timeout": (timeout, {"timeout": 20}),
 }
@@ -384,7 +399,7 @@ if __name__ == "__main__":
         time.sleep(ARGS.hold)
         window.finish()
         sys.exit()
-    names = ARGS.only or ["idle", "busy", "guard", "timeout" if ARGS.mode == "hook" else "command"]
+    names = ARGS.only or ["idle", "busy", "guard", "text", "timeout" if ARGS.mode == "hook" else "command"]
     threads = [threading.Thread(target=guarded, args=(n,)) for n in names]
     for t in threads:
         t.start()

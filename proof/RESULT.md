@@ -24,6 +24,7 @@ test plugin. Run it again with `python3 proof/run.py monitor --owner NAME`.
 | 165007 | opus | idle, busy | 11 of 11 |
 | 165413 | haiku | idle, guard, after the last fix to the safety catch | 12 of 12 |
 | 165413 | opus | the same | 9 of 9 |
+| 165639 | haiku | text | 2 of 2 |
 
 Covered: a fresh window, after a turn, mid-turn (the post arrives once), after Esc, after `/clear`, a
 half-typed prompt survives, one helper per window, and no helper left after `/exit`, a crash or a closed
@@ -44,6 +45,11 @@ it still asks.
 - **After Esc** the window still wakes, but Claude sometimes declines to act until the person says so.
 - **The helper must not exit while its window is open.** A monitor that ends starts a turn. If the server
   is down, it has to wait quietly.
+- **One delivered line is cut at 500 characters**, its label included. Lines printed together arrive as one
+  event, so a longer post is split over lines. `&`, `<` and `>` are escaped, so a post can't fake Claude
+  Code's own tags.
+- **Background runs are not windows.** Hooks also run in `claude -p`; there `CLAUDE_CODE_ENTRYPOINT` is
+  `sdk-cli`, and in a window it is `cli`.
 - **Introduce Perch when a window starts.** Windows that weren't told what it is refused to act on posts.
 
 ## Not tested
