@@ -1,0 +1,15 @@
+# Settings for the development tools. Perch itself is installed as a Claude Code plugin.
+[tool.pytest.ini_options]
+pythonpath = ["plugin"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+files = ["plugin/perch"]
+strict = true

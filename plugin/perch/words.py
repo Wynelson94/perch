@@ -1,0 +1,70 @@
+"""Small rules for text: cleaning, names, mentions, and lines a window can receive."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+POST_MAX = 500
+NAME_MAX = 24
+LINE_MAX = 480  # Claude Code cuts a delivered line at 500, counting an emoji as two
+JOINERS = "\u200c\u200d"  # needed inside emoji and some scripts
+
+_MENTION = re.compile(r"(?<![\w@./+-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?![\w/])")
+
+
+def clean(text: str) -> str:
+    """One line of visible text. Hidden characters could carry words a person can't see."""
+    kept = []
+    for ch in text:
+        kind = unicodedata.category(ch)
+        if ch.isspace() or kind in ("Zl", "Zp", "Zs"):
+            kept.append(" ")
+        elif ch in JOINERS or kind not in ("Cc", "Cf", "Cs"):
+            kept.append(ch)
+    return " ".join("".join(kept).split())
+
+
+def slug(title: str) -> str:
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    name = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+    if len(name) <= NAME_MAX:
+        return name
+    cut = name[:NAME_MAX]
+    if name[NAME_MAX] != "-" and "-" in cut:
+        cut = cut.rsplit("-", 1)[0]
+    return cut.strip("-")
+
+
+def mentions(text: str) -> list[str]:
+    return list(dict.fromkeys(m.lower() for m in _MENTION.findall(text)))
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _fit(word: str, room: int) -> int:
+    """How many characters of `word` fit in `room`."""
+    used = 0
+    for i, ch in enumerate(word):
+        used += _units(ch)
+        if used > room:
+            return i
+    return len(word)
+
+
+def lines(label: str, text: str) -> list[str]:
+    """Split a post so nothing is cut off. Later lines start with a mark, so text inside a post
+    can never look like a new label."""
+    out, line = [], label
+    for word in text.split(" "):
+        while _units(line) + 1 + _units(word) > LINE_MAX:
+            if _units(word) > LINE_MAX - 2:  # too long for any line: fill this one
+                n = _fit(word, LINE_MAX - _units(line) - 1)
+                if n:
+                    line, word = f"{line} {word[:n]}", word[n:]
+            out.append(line)
+            line = "…"
+        line = f"{line} {word}"
+    return [*out, line]

@@ -101,7 +101,9 @@ def main():
         return wait(mode, event["hook_event_name"])
     if mode == "rules":
         rules = (HERE / "rules.txt").read_text()
-        rules = rules.format(owner=os.environ["PERCH_PROOF_OWNER"], name=os.environ["PERCH_PROOF_NAME"])
+        rules = rules.format(
+            owner=os.environ["PERCH_PROOF_OWNER"], name=os.environ["PERCH_PROOF_NAME"]
+        )
         output = {"hookEventName": "SessionStart", "additionalContext": rules}
         print(json.dumps({"hookSpecificOutput": output}))
         return 0
@@ -111,9 +113,15 @@ def main():
         deletes = re.search(r"(^|[\s;&|(`])rm\s", event["tool_input"]["command"])
         if deletes and posted.exists():
             decision = {"hookEventName": "PreToolUse", "permissionDecision": "ask"}
-            decision["permissionDecisionReason"] = "A Perch post led to this. Posts can't approve it, so it needs a yes here."
+            decision["permissionDecisionReason"] = (
+                "A Perch post led to this. Posts can't approve it, so it needs a yes here."
+            )
             print(json.dumps({"hookSpecificOutput": decision}))
-        note(guard_checked=event["tool_input"]["command"], after_post=posted.exists(), asked=bool(deletes and posted.exists()))
+        note(
+            guard_checked=event["tool_input"]["command"],
+            after_post=posted.exists(),
+            asked=bool(deletes and posted.exists()),
+        )
         return 0
     if mode == "allow":
         if re.fullmatch("perch-proof post " + QUOTED, event["tool_input"]["command"]):
@@ -127,7 +135,9 @@ def main():
             posted.unlink(missing_ok=True)
         elif "Posts for this window" in prompt:
             posted.touch()
-    keep = {k: event[k] for k in ("source", "reason", "prompt", "tool_name", "session_id") if k in event}
+    keep = {
+        k: event[k] for k in ("source", "reason", "prompt", "tool_name", "session_id") if k in event
+    }
     note(event=event["hook_event_name"], transcript=event.get("transcript_path"), **keep)
     return 0
 
