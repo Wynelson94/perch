@@ -119,6 +119,32 @@ def test_a_window_that_left_the_feed_is_told_nothing(feed):
     assert begin("compact") is None
 
 
+@pytest.fixture
+def other(tmp_path, monkeypatch):
+    """Another program called perch. The plugin's folder comes last on the PATH of a window."""
+    program = tmp_path / "programs" / ("perch.bat" if os.name == "nt" else "perch")
+    program.parent.mkdir()
+    program.write_text("")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    return program
+
+
+def test_with_another_perch_the_person_is_told_and_the_window_is_not(feed, other):
+    """The rules would make it run that program, and nobody knows what "perch post" does there."""
+    answer = begin()
+    assert str(other) in answer["systemMessage"] and "hookSpecificOutput" not in answer
+    assert prompt("hello") is None
+    assert window(feed)["name"] == "docs"  # what the hooks report still works
+
+
+def test_another_version_of_this_perch_is_no_stranger(feed, other):
+    own = other.parents[1] / "perch" / "hooks.py"
+    own.parent.mkdir()
+    own.write_text("")
+    assert "perch post" in said(begin(), "SessionStart")
+
+
 @pytest.mark.parametrize(
     "source, before, after",
     [
@@ -672,6 +698,11 @@ def test_an_everyday_command_needs_no_question(nobody, tool, command, allowed):
     assert shapes.everyday(command, tool)
     got = answer["hookSpecificOutput"]
     assert got["hookEventName"] == "PreToolUse" and got["permissionDecision"] == "allow"
+
+
+def test_a_command_of_another_perch_is_not_an_everyday_one(nobody, other):
+    command = {"command": "perch post 'it works'"}
+    assert hooks.answer(event("PreToolUse", tool_name="Bash", tool_input=command)) is None
 
 
 @pytest.mark.parametrize("name", ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"])
