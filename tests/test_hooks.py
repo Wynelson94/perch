@@ -7,7 +7,7 @@ import os
 import time
 
 import pytest
-from perch import cli, client, hooks, rules, shapes
+from perch import cli, client, hooks, rules, shapes, store
 from perch.home import home, run_file
 
 ME = os.getpid()
@@ -621,6 +621,23 @@ def test_once_somebody_has_allowed_it_the_card_is_gone(helped):
     stop()
     assert cards(helped) == RUN_ANYWAY
     step("c2")
+    assert cards(helped) == []
+
+
+def test_also_when_a_post_came_in_between(helped, monkeypatch):
+    """The window has done a whole turn for it, and the question is still there."""
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    prompt(POSTED)
+    step("c2")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+    step("c3")
+    assert cards(helped) == [] and window(helped)["state"] == "working"
+    stop()
     assert cards(helped) == []
 
 

@@ -141,10 +141,11 @@ class Feed:
         self, pid: int, at: float | None = None, agent: str = "", freed: bool = False
     ) -> Reply:
         """The window went on, or one of its subagents did, so nobody waits there any more. `freed`:
-        it did something else after auto mode had blocked a call."""
+        it did something else after auto mode had blocked a call. Or it was at rest, and goes on
+        because somebody has allowed that call."""
         self._went_on(pid, at, agent)
         if not agent:
-            self.store.went_on(pid, at)
+            freed = self.store.went_on(pid, at) or freed
         self.store.clear_asks(pid, (*FROM_HOOKS, "blocked") if freed else FROM_HOOKS, at, agent)
         self._touch()
         return {}

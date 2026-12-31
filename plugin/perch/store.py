@@ -275,14 +275,17 @@ class Store:
                 if state != row["state"]:
                     self._set(row, state=state, state_at=at)
 
-    def went_on(self, pid: int, at: float | None = None) -> None:
+    def went_on(self, pid: int, at: float | None = None) -> bool:
         """Claude finished a step there, so it is working, even if its turn was reported as over:
         another plugin's hook can send it back to work when it wants to stop. And the end of one
-        turn can be reported after the prompt that starts the next."""
+        turn can be reported after the prompt that starts the next. Says whether it was at rest."""
+        at = self._when(at)
         with self._change():
             row = self._row(pid)
-            if row and self._when(at) - row["state_at"] > A_BREATH:
-                self.set_state(pid, "working", at)
+            if row is None or at - row["state_at"] <= A_BREATH:
+                return False
+            self.set_state(pid, "working", at)
+            return bool(row["state"] == "idle" and at >= row["heard_at"])
 
     def _when(self, at: float | None) -> float:
         """A time from a caller, never later than now."""
