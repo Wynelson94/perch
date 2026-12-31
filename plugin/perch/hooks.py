@@ -82,7 +82,10 @@ def _begins(event: Event, pid: int, at: float) -> Event | None:
     source = event.get("source") or "startup"
     if source != "compact":  # that is the same talk
         catch.reset(pid, on=source in ("resume", "fork"))
-    client.ensure(START_LIMIT)
+    try:
+        client.ensure(START_LIMIT)
+    except client.Stuck as e:
+        return {"systemMessage": str(e)}
     got = _tell("start", pid, **_where(event), source=source)
     other = _other_perch()
     if other:  # so the window isn't told to run it

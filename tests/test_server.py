@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hmac
 import http.client
 import inspect
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -603,6 +605,28 @@ def test_it_ends_by_itself_when_nobody_is_left(dead_pid):
     assert not (home.home() / "port").exists()
 
 
+def test_a_computer_that_slept_long_still_has_its_windows():
+    """On Windows the clock that counts the ten minutes goes on meanwhile."""
+    with launched(sweep_every=0.1) as perch:
+        as_window(perch.port, "/api/window/start", START)
+        perch.feed._last_life -= 3600
+        time.sleep(0.4)
+        assert client.call("/api/status")["windows"] == 1
+
+
+def test_many_windows_can_knock_at_the_same_moment():
+    """As they do when the computer wakes up. They get in line until they are served."""
+    perch, links = server.Perch(), []
+    try:
+        for _ in range(60):
+            links.append(socket.create_connection((client.ADDRESS, perch.port), timeout=1))
+    finally:
+        for link in links:
+            link.close()
+        perch.server_close()
+        perch._let_go()
+
+
 def test_a_fault_while_tidying_up_is_not_the_end_of_it(dead_pid, monkeypatch, capsys):
     perch, thread = launch(sweep_every=0.05, idle_exit=0.3)
     real, faults = perch.feed.sweep, []
@@ -677,6 +701,35 @@ def test_a_feed_from_a_newer_perch_is_reported_in_words(capsys):
     assert server.serve() == 1
     logged = capsys.readouterr().err
     assert "newer Perch" in logged and "Traceback" not in logged
+
+
+@pytest.mark.parametrize("how", ["garbage", "cut short", "with a hole"])
+def test_a_damaged_feed_is_put_aside_and_a_new_one_starts(how):
+    """Or Perch would never start again, and nobody would know that one file is the reason."""
+    with launched() as perch:
+        perch.feed.page_post("hello")
+    file = home.home() / "feed.db"
+    raw = file.read_bytes()
+    hole = raw[:16_384] + b"\xff" * 16_384 + raw[32_768:]
+    bad = {"garbage": b"\0garbage" * 999, "cut short": raw[:12_288], "with a hole": hole}[how]
+    file.write_bytes(bad)
+    with launched() as perch:
+        (card,) = perch.feed.state()["asks"]
+        (old,) = home.home().glob("feed-damaged-*.db")
+        assert str(old) in card["text"] and old.read_bytes() == bad
+        perch.feed.page_clear(card["id"])
+        perch.feed.page_post("hello again")
+    with launched() as perch:
+        state = perch.feed.state()
+        assert state["asks"] == [] and len(state["posts"]) == 1
+
+
+def test_a_feed_that_perch_cannot_open_is_reported_in_words_and_left_alone(capsys):
+    (home.home() / "feed.db").mkdir()  # as good as a file of someone else
+    assert server.serve() == 1
+    logged = capsys.readouterr().err
+    assert str(home.home()) in logged and "Traceback" not in logged and logged.count("\n") == 1
+    assert (home.home() / "feed.db").is_dir()
 
 
 def test_a_crashed_window_is_closed(dead_pid):
@@ -837,9 +890,28 @@ def test_ensure_starts_a_server_that_outlives_the_caller():
     raise AssertionError("it did not stop")
 
 
+def test_a_server_that_cannot_start_is_not_waited_for():
+    """Or every new window would hang for seconds, and nobody would know why."""
+    (home.home() / "feed.db").mkdir()
+    began = time.monotonic()
+    with pytest.raises(client.Stuck, match=re.escape(str(home.home()))):
+        client.ensure(timeout=20)
+    assert time.monotonic() - began < 10
+
+
+def test_a_folder_that_cannot_be_written_is_named(monkeypatch):
+    def refused(name):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(client.system, "open_log", refused)
+    with pytest.raises(client.Stuck, match="Operation not permitted") as found:
+        client.ensure()
+    assert str(home.home()) in str(found.value)
+
+
 def test_a_server_that_cannot_start_leaves_no_trail(monkeypatch):
     """A helper tries for as long as its window is open."""
-    (home.home() / "feed.db").write_text("not a database")
+    (home.home() / "feed.db").mkdir()
     tries, real = [], client.hello
 
     def counted():
@@ -848,7 +920,7 @@ def test_a_server_that_cannot_start_leaves_no_trail(monkeypatch):
 
     monkeypatch.setattr(client, "hello", counted)
     for _ in range(2):
-        with pytest.raises(client.Down, match="server.log"):
+        with pytest.raises(client.Down):
             client.ensure(timeout=1.2)
     assert len(tries) < 20
     end = time.monotonic() + 10
@@ -883,9 +955,9 @@ def test_only_an_older_server_is_replaced(monkeypatch, theirs, replaced):
         thread.join(5)
 
 
-def test_the_database_opens_after_the_lock(running):
+def test_the_database_opens_after_the_lock(running, monkeypatch):
     """A second server must not touch the file the first one is using."""
-    before = os.stat(home.home() / "feed.db").st_mtime_ns
+    opened = []
+    monkeypatch.setattr(server, "Store", opened.append)
     assert server.serve() == 0
-    assert os.stat(home.home() / "feed.db").st_mtime_ns == before
-    assert isinstance(running.feed.store, Store)
+    assert opened == []

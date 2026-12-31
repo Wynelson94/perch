@@ -100,6 +100,10 @@ class Newer(Exception):
     """The file was written by a newer Perch."""
 
 
+class Damaged(Exception):
+    """The file is no feed, or a part of it can't be read any more."""
+
+
 class Store:
     def __init__(self, path: Path | str, now: Callable[[], float] = time.time) -> None:
         self.now = now
@@ -116,11 +120,17 @@ class Store:
                 if "locked" not in str(e) or attempt == 99:
                     raise
                 time.sleep(0.05)
+            except sqlite3.DatabaseError as e:
+                self._db.close()
+                raise Damaged(str(e)) from None
 
     def _open(self) -> None:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA synchronous = NORMAL")
         self._db.execute("PRAGMA secure_delete = ON")  # or what is erased stays in the file
+        found = self._one("PRAGMA quick_check(1)")[0]
+        if found != "ok":
+            raise sqlite3.DatabaseError(found)
         with self._change():
             version = self._one("PRAGMA user_version")[0]
             if version > VERSION:
@@ -132,6 +142,11 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    def notice(self, text: str) -> None:
+        """A card about Perch itself, for the person."""
+        with self._change():
+            self._run("INSERT INTO asks (kind, text, at) VALUES ('notice', ?, ?)", text, self.now())
 
     # the owner
 

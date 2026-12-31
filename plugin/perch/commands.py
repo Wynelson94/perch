@@ -31,6 +31,7 @@ SANDBOX = """\
 If Claude Code runs commands in a sandbox, "perch *" has to be in sandbox.excludedCommands in its
 settings."""
 UNREACHABLE = f"Perch can't be reached from here. {SANDBOX}"
+FROM_A_SANDBOX = ("Operation not permitted", "Read-only file system")  # on a Mac, on Linux
 
 Words = list[str]
 
@@ -48,6 +49,10 @@ def run(name: str, words: Words) -> int:
         return _say(_COMMANDS[name](words))
     except (Wrong, client.Refused) as e:
         print(e, file=sys.stderr)
+    except client.Stuck as e:
+        print(e, file=sys.stderr)
+        if any(said in str(e) for said in FROM_A_SANDBOX):
+            print(SANDBOX, file=sys.stderr)
     except (client.Down, OSError):
         print(UNREACHABLE, file=sys.stderr)
     return 1
@@ -190,8 +195,8 @@ def _status(words: Words) -> str:
     try:
         got = client.call("/api/status")
     except client.Down:
-        start = "Perch isn't running, and the next Claude Code window starts it. Or it can't be"
-        raise Wrong(f"{start} reached from here. {SANDBOX}") from None
+        start = "Perch isn't running. The next Claude Code window starts it, or says why it can't."
+        raise Wrong(f"{start} Or it can't be reached from here. {SANDBOX}") from None
     windows, pages = (f"{got[k]} {k[:-1] if got[k] == 1 else k}" for k in ("windows", "pages"))
     return (
         f"Perch {got['version']} is running, with {windows} on the feed and {pages} open.\n"

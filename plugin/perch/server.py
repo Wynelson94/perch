@@ -10,6 +10,7 @@ import secrets
 import signal
 import socket
 import socketserver
+import sqlite3
 import sys
 import threading
 import time
@@ -22,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, home, system
 from .client import BODY_MAX
 from .feed import Feed
-from .store import Newer, Refused, Store
+from .store import Damaged, Newer, Refused, Store
 
 ADDRESS = "127.0.0.1"  # this computer only; never a setting
 HERE = Path(__file__).resolve().parent
@@ -106,6 +107,7 @@ class _Stop(Exception):
 class Perch(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = allow_reuse_port = False  # it never shares a port with another program
+    request_queue_size = 128  # Python's 5 are too few when all windows wake up at once
 
     def __init__(self, idle_exit: float = 600.0, sweep_every: float = 5.0) -> None:
         self.idle_exit, self.sweep_every = idle_exit, sweep_every
@@ -114,7 +116,7 @@ class Perch(ThreadingHTTPServer):
         if held is None:
             raise Busy
         self._held = held  # before the database is touched
-        store = Store(self.folder / "feed.db")
+        store = _feed_in(self.folder)
         store.close_older(system.started_at())
         self.feed = Feed(store)
         self.key = home.key()
@@ -176,12 +178,15 @@ class Perch(ThreadingHTTPServer):
             if self.feed.closing:
                 return
             try:
-                if not self._still_ours() or self.feed.alone_for() > self.idle_exit:
+                if not self._still_ours() or self._deserted():
                     self.stop()
-                else:
-                    self.feed.sweep()
             except Exception:
                 self.handle_error(None, None)
+
+    def _deserted(self) -> bool:
+        """Look for windows first: on Windows this clock goes on while the computer sleeps."""
+        self.feed.sweep()
+        return self.feed.alone_for() > self.idle_exit
 
     def _still_ours(self) -> bool:
         """Windows find the server through these files. When the key was deleted or replaced they
@@ -199,6 +204,21 @@ class Perch(ThreadingHTTPServer):
         with self._working:
             self._requests += change
             self._working.notify_all()
+
+
+def _feed_in(folder: Path) -> Store:
+    """A damaged one is put aside for a new one. Or Perch would never start again."""
+    file = folder / "feed.db"
+    try:
+        return Store(file)
+    except Damaged:
+        old = folder / time.strftime("feed-damaged-%Y-%m-%d-%H%M%S.db")
+        for tail in ("", "-wal", "-shm"):
+            with contextlib.suppress(FileNotFoundError):
+                os.replace(f"{file}{tail}", f"{old}{tail}")
+        store = Store(file)
+        store.notice(f"The feed was damaged, so Perch started a new one. The old one is {old}.")
+        return store
 
 
 def _any_port() -> int:
@@ -442,6 +462,9 @@ def serve() -> int:
         return 0
     except Newer as e:
         print(e, file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error) as e:
+        print(home.unusable(e), file=sys.stderr)
         return 1
 
     def stop(*_: Any) -> None:  # in its own thread, because it waits for this one

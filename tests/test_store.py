@@ -125,10 +125,12 @@ def test_the_card_comes_back_whoever_reports_the_window_first(store):
     add(store, 1, "docs", session="talk-a")
     store.set_card(1, job="Write the guide")
     store.post(None, "@docs one")
+    store.set_told(1)
     store.end(1)
     store.start(7, "talk-a", "/work/folder1", None, "listen")
     assert (card(store, 7)["name"], card(store, 7)["job"]) == ("docs", "Write the guide")
     assert store.take(7) == []  # its hooks may be off now
+    assert not store.window(7)["told"]  # the rules, if the hook never comes
     store.start(7, "talk-a", "/work/folder1", None, "resume")
     assert card(store, 7)["name"] == "docs" and len(store.take(7)) == 1
 
@@ -692,15 +694,15 @@ def test_what_was_next_goes_when_the_work_goes_on(store):
         assert card(store, 1)["next"] == left, update
 
 
-def test_what_is_erased_is_gone_from_the_file_too(tmp_path):
-    """SQLite leaves it there, unless it's told otherwise or was built by Apple. A short text would
-    be written over by chance."""
+def test_what_is_erased_is_gone_from_the_disk_too(tmp_path):
+    """SQLite leaves it in the file, unless it's told otherwise or was built by Apple. A short text
+    would be written over by chance."""
     store = Store(tmp_path / "feed.db")
     add(store, 1, "docs")
     store.ask(1, "permission", "psql -c MARMALADE" + " and more" * 20)
     store.clear_asks(1)
     store.close()
-    assert b"MARMALADE" not in (tmp_path / "feed.db").read_bytes()
+    assert [file.name for file in tmp_path.iterdir() if b"MARMALADE" in file.read_bytes()] == []
 
 
 @pytest.mark.parametrize("part", ["job", "done", "next"])

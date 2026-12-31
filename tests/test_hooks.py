@@ -8,7 +8,7 @@ import time
 
 import pytest
 from perch import cli, client, hooks, rules, shapes
-from perch.home import run_file
+from perch.home import home, run_file
 
 ME = os.getpid()
 SUB = {"agent_id": "a1b2c3", "agent_type": "Explore"}
@@ -161,6 +161,14 @@ def test_the_catch_when_a_talk_begins(feed, source, before, after):
         run_file(ME, "posts").touch()
     begin(source)
     assert on() == on("posts") == after
+
+
+def test_the_person_is_told_when_perch_cannot_start(monkeypatch):
+    monkeypatch.setenv("CLAUDE_PID", str(ME))
+    (home() / "feed.db").mkdir()
+    answer = begin()
+    assert str(home()) in answer["systemMessage"] and "hookSpecificOutput" not in answer
+    assert prompt("hello") is None  # once is enough
 
 
 def test_the_catch_is_set_even_when_perch_cannot_start(monkeypatch):
