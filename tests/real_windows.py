@@ -526,6 +526,7 @@ def commands(label: str) -> None:
             w.ask(f"Run this command with Bash, just as it is, and nothing else: {text}")
             if not check(f"no question for: {text[:12]}", not w.count("PermissionRequest")):
                 w.answer(ESC)
+        until(lambda: w.card()["name"] == "garden", 20)  # another scene's post may come first
         card = w.card()
         check(
             "the card shows it",
