@@ -147,6 +147,65 @@ def test_a_card_that_comes_back_does_not_take_a_name_in_use(store):
     assert store.start(3, "talk-a", "/work", None, "resume")["name"] == "docs-2"
 
 
+def test_a_bird_is_no_name_of_its_own_until_someone_picks_one(store):
+    assert not add(store, 1)["named"] and not add(store, 2, "🎉🎉")["named"]
+    assert add(store, 3, "docs")["named"]  # from /rename
+    store.retitle(2, "trail")
+    assert store.rename(1, "crumbs", "🥐")["named"] and store.window(2)["named"]
+
+
+def test_what_a_window_posted_goes_by_its_new_name(store):
+    """Every window starts as a bird, so the page would be full of birds that nobody can find."""
+    add(store, 1)
+    store.post(1, "hello")
+    store.rename(1, "crumbs", "🥐")
+    (post,) = store.posts("crumbs")
+    assert (post["name"], post["emoji"]) == ("crumbs", "🥐")
+    store.retitle(1, "trail")
+    assert store.posts()[0]["name"] == "trail"
+    store.end(1)
+    add(store, 2, "trail")
+    store.start(3, "session-1", "/work", None, "resume")
+    assert store.posts()[0]["name"] == "trail-2"
+
+
+def test_a_window_is_still_reached_by_the_name_it_had_before(store):
+    """Another one may have read that, or got a post from it."""
+    bird = add(store, 1)["name"]
+    add(store, 2, "docs")
+    store.rename(1, "crumbs")
+    store.rename(1, "crumbs", "🥐")
+    assert store.post(2, f"@{bird} yes")["to"] == ["crumbs"]
+    assert store.post(None, f"@{bird} or @crumbs?")["to"] == ["crumbs"]
+    assert store.post(1, f"I'm @{bird}")["to"] == []
+    with pytest.raises(Refused, match="Here now: @crumbs[.]"):
+        store.post(2, "@trail hello")
+
+
+def test_a_new_window_does_not_get_the_bird_another_one_was(store):
+    bird = add(store, 1)["name"]
+    store.rename(1, "crumbs")
+    assert bird not in {add(store, pid)["name"] for pid in range(2, 1 + len(BIRDS))}
+
+
+def test_a_name_someone_gave_up_can_be_picked(store):
+    add(store, 1, "docs")
+    add(store, 2)
+    store.rename(1, "crumbs")
+    assert store.rename(2, "docs")["name"] == "docs"
+    assert store.post(None, "@docs hello")["to"] == ["docs"]
+    assert store.take(2) and not store.take(1)
+
+
+def test_a_window_keeps_the_name_it_picked(store):
+    add(store, 1, session="talk-a")
+    store.rename(1, "crumbs", "🥐")
+    assert add(store, 1, source="clear")["name"] == "crumbs"
+    store.end(1)
+    back = store.start(2, "session-1", "/work", None, "resume")
+    assert (back["name"], back["emoji"], back["named"]) == ("crumbs", "🥐", True)
+
+
 def test_joining_late_makes_a_card(store):
     assert add(store, 1, source="listen")["name"] in BIRDS
     assert store.open_pids() == [1]
@@ -609,13 +668,6 @@ def test_reading_searching_and_paging(store):
     assert store.posts("%x") == store.posts("s_ep") == []
     post = store.posts(limit=1)[0]
     assert (post["name"], post["owner"], post["to"]) == ("docs", False, [])
-
-
-def test_posts_keep_the_name_they_were_written_under(store):
-    add(store, 1, "docs")
-    store.post(1, "hello")
-    store.rename(1, "wren")
-    assert store.posts()[0]["name"] == "docs"
 
 
 # secrets

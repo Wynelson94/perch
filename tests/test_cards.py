@@ -325,5 +325,5 @@ def test_the_rules_and_a_heap_of_posts_fit_into_what_a_hook_may_say(feed):
     for _ in range(30):
         feed.page_post(f"@{name} " + "x" * 480)
     got = feed.turn(other, "other", None)
-    assert got["rules"] == rules.text("Sam", name, feed.state()["windows"][1]["emoji"])
+    assert got["rules"] == rules.text("Sam", name, feed.state()["windows"][1]["emoji"], named=False)
     assert 5_000 < len("\n".join([got["rules"], *got["lines"]])) < 9_500

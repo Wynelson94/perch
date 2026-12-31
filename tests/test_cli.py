@@ -56,8 +56,9 @@ def texts(feed):
 # what windows run
 
 
-def test_every_example_in_the_house_rules_works(feed, perch):
-    examples = re.findall(r"`(perch [^`]+)`", rules.text("Sam", "docs", "🐦"))
+@pytest.mark.parametrize("named", [True, False])
+def test_every_example_in_the_house_rules_works(feed, perch, named):
+    examples = re.findall(r"`(perch [^`]+)`", rules.text("Sam", "docs", "🐦", named))
     assert len(examples) >= 7
     for _ in range(12):  # there is a post 12 to react to
         feed.page_post("hello")
@@ -194,7 +195,8 @@ def test_the_other_commands(feed, perch):
     assert perch("react", "#1", "👍")[0] == 0
     assert [r["emoji"] for r in feed.state()["posts"][0]["reactions"]] == ["🎉", "👍"]
     assert perch("name", "wren", "🐧") == (0, "This window is now @wren 🐧.\n", "")
-    assert perch("name", "@heron") == (0, "This window is now @heron 🐧.\n", "")
+    assert perch("name", "crumbs 🥐") == (0, "This window is now @crumbs 🥐.\n", "")
+    assert perch("name", "@heron") == (0, "This window is now @heron 🥐.\n", "")
     assert perch("name", "blue", "wren", "🦉") == (0, "This window is now @blue-wren 🦉.\n", "")
     assert perch("name", "red", "hawk") == (0, "This window is now @red-hawk 🦉.\n", "")
     assert perch("name", "Zaunkönig") == (0, "This window is now @zaunkonig 🦉.\n", "")

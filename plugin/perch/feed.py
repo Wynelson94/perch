@@ -74,7 +74,8 @@ class Feed:
         reply = {"rules": self._rules(window)}
         if not self._pages and source != "compact":  # that comes in the middle of work
             reply["note"] = (
-                f"Perch: this window is @{window['name']} {window['emoji']}. "
+                f"Perch: this window is @{window['name']} {window['emoji']}"
+                f"{'' if window['named'] else ' until it picks a name'}. "
                 "To see the page, type ! perch open"
             )
         return reply
@@ -410,7 +411,7 @@ class Feed:
         return self.store.owner or "The owner"
 
     def _rules(self, window: dict[str, Any]) -> str:
-        return rules.text(self.store.owner, window["name"], window["emoji"])
+        return rules.text(self.store.owner, window["name"], window["emoji"], window["named"])
 
     def _ago(self, at: float) -> str:
         minutes = int((self.store.now() - at) // 60)
