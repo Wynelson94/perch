@@ -54,6 +54,8 @@ asked for it, and hooks in `claude -p` see `CLAUDE_CODE_ENTRYPOINT` as `sdk-cli`
 - **After Esc** the window still wakes, but Claude sometimes declines to act until the person says so.
 - **The helper must not exit while its window is open.** A monitor that ends starts a turn. If the server
   is down, it has to wait quietly.
+- **A plugin monitor doesn't expire.** Monitors that Claude starts itself end after 30 minutes at most. The
+  plugin's helper ran for 36 minutes in an idle window and never woke it (run 165638).
 - **One delivered line is cut at 500 characters**, its label included. Lines printed together arrive as one
   event, so a longer post is split over lines. `&`, `<` and `>` are escaped, so a post can't fake Claude
   Code's own tags.
