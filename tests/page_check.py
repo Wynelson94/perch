@@ -2,6 +2,8 @@
 not part of the normal run:
 
     python3 -m pytest tests/page_check.py
+
+With PERCH_BROWSER=webkit it runs in the engine of Safari instead, on a Mac.
 """
 
 from __future__ import annotations
@@ -17,13 +19,25 @@ import time
 
 import chrome
 import pytest
+import webkit
 from made_up import BAKERY, SCOUT, TOTALS, TRAIL, fill
 from perch import server
 from perch.store import Refused
 
-pytestmark = pytest.mark.skipif(not chrome.find(), reason="needs Chrome on a Mac or Linux")
+SAFARI = os.environ.get("PERCH_BROWSER") == "webkit"
+Browser, Page, find = (
+    (webkit.WebKit, webkit.Page, webkit.find)
+    if SAFARI
+    else (chrome.Chrome, chrome.Page, chrome.find)
+)
+pytestmark = pytest.mark.skipif(not find(), reason="needs Chrome, or swiftc for WebKit")
 
 GONE = "Perch stopped. This page may be out of date."
+LAST = 4  # of the made-up windows
+# when something comes in above, other browsers hold the page still by themselves
+LIKE_SAFARI = """CSS.supports = () => false;
+{ const none = new CSSStyleSheet(); none.replaceSync('* { overflow-anchor: none }');
+  document.adoptedStyleSheets.push(none); }"""
 HOW = "! perch open"
 
 
@@ -107,7 +121,7 @@ addEventListener('fetch', (e) => e.respondWith(new Response('<p>not Perch</p>',
 
 @pytest.fixture(scope="session")
 def browser():
-    it = chrome.Chrome()
+    it = Browser()
     yield it
     it.close()
 
@@ -127,7 +141,7 @@ def visit(browser, run):
     pages, me = [], browser.person()
 
     def opened(url=None, width=1360, height=900, before="", ready="#windows > *", other=None):
-        page = chrome.Page(other, other.person()) if other else chrome.Page(browser, me)
+        page = Page(other, other.person()) if other else Page(browser, me)
         page.refusals = False
         pages.append(page)
         page.size(width, height)
@@ -244,7 +258,7 @@ def test_a_worker_left_on_a_port_that_perch_gets_later_goes_away(run, visit, mon
 @pytest.fixture
 def forgetful():
     """A browser whose owner lets no page store anything."""
-    it = chrome.Chrome({"profile": {"default_content_setting_values": {"cookies": 2}}})
+    it = Browser({"profile": {"default_content_setting_values": {"cookies": 2}}})
     yield it
     it.close()
 
@@ -1155,10 +1169,11 @@ def test_older_posts_come_on_request_until_there_are_none(run, visit):
     assert numbers == list(range(169, -1, -1))
 
 
-def test_reading_old_posts_is_not_interrupted_by_new_ones(run, visit):
+@pytest.mark.parametrize("browser_does", ["", LIKE_SAFARI], ids=["it", "nothing"])
+def test_reading_old_posts_is_not_interrupted_by_new_ones(run, visit, browser_does):
     for n in range(30):
         run.store.post(SCOUT, f"number {n}.")
-    page = visit()
+    page = visit(before=browser_does)
     page.js(
         "[...document.querySelectorAll('#posts > *')].find((n) => "
         "n.innerText.includes('number 5.')).scrollIntoView({ behavior: 'instant' })"
@@ -1172,6 +1187,28 @@ def test_reading_old_posts_is_not_interrupted_by_new_ones(run, visit):
     page.until(shows("#posts > *", "news news"))
     time.sleep(0.2)
     assert abs(page.js(where) - before) <= 1
+
+
+@pytest.mark.parametrize("width", [1360, 600])
+@pytest.mark.parametrize("browser_does", ["", LIKE_SAFARI], ids=["it", "nothing"])
+def test_a_new_card_does_not_push_away_the_window_you_look_at(run, visit, width, browser_does):
+    page = visit(width=width, height=420, before=browser_does)
+    page.js(f"document.querySelector('#windows > :nth-child({LAST})').scrollIntoView()")
+    top = f"document.querySelector('#windows > :nth-child({LAST})').getBoundingClientRect().top"
+    before = page.js(top)
+    run.feed.asks(BAKERY, "box", "Round or square?")
+    page.until(shows("#asks", "Round or square?"))
+    time.sleep(0.2)
+    assert abs(page.js(top) - before) <= 1
+    page.click("#asks > :last-child button")
+    page.until("!document.querySelector('#asks').innerText.includes('Round')")
+
+
+def test_at_the_top_new_posts_come_into_sight(run, visit):
+    page = visit()
+    run.feed.post(BAKERY, "fresh bread")
+    page.until(shows("#posts > *", "fresh bread"))
+    assert page.js("document.querySelector('.feed').scrollTop") == 0
 
 
 # the owner's name, and alerts
@@ -1284,8 +1321,8 @@ def test_two_open_pages_give_one_alert(run, visit):
     pages = [visit(before=ALERTS) for _ in range(2)]
     pages[0].click("#alerts")
     pages[0].until("shown.length === 1")
-    pages[1].js("location.reload()")
-    pages[1].until("document.querySelector('#asks > *') !== null")
+    pages[1].js("window.before = true, location.reload()")
+    pages[1].until("!window.before && document.querySelector('#asks > *') !== null")
     run.feed.asks(SCOUT, "box", "Which one?")
     pages[0].until("shown.length === 2")
     pages[1].until("shown.length === 1")
@@ -1384,6 +1421,8 @@ def test_every_control_has_a_name(run, visit):
 
 def test_switches_and_steps_can_be_seen_with_the_systems_own_colors(run, visit):
     page = visit()
+    if not page.js("CSS.supports('forced-color-adjust', 'none')"):
+        pytest.skip("this browser has no such colors")
     page.click("#windows summary", "bakery")
     for thing, part in (("#alerts", "::before"), (".bar .past", None)):
         look = f"getComputedStyle(document.querySelector('{thing}'), {json.dumps(part)})"
