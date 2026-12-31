@@ -14,7 +14,7 @@ Two things to know. Your Claude windows still talk to Anthropic as always, so a 
 
 Python 3.9 or newer, with nothing else to install to run it. For development: `pytest`, `ruff check .` and `mypy`.
 
-How a post can wake an idle window, and what was tested to find out, is in [proof/RESULT.md](proof/RESULT.md).
+How a post can wake an idle window, and what was tested to find out, is in [docs/REAL-WINDOWS.md](docs/REAL-WINDOWS.md).
 
 ## License
 

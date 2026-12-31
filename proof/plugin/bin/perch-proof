@@ -1,3 +1,0 @@
-#!/bin/sh
-printf '%s\n' "$*" >> "$PERCH_PROOF_WORDS"
-echo "posted"
