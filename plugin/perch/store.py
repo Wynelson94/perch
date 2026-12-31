@@ -256,8 +256,17 @@ class Store:
         with self._lock:
             return [row["pid"] for row in self._open_rows()]
 
-    def set_told(self, pid: int) -> None:
-        self._update(pid, told=1)
+    def pid_of(self, window_id: int) -> int | None:
+        """Of a window that is on the page."""
+        with self._lock:
+            row = self._one(
+                "SELECT pid FROM windows WHERE id = ? AND closed_at IS NULL AND NOT away", window_id
+            )
+            return int(row["pid"]) if row else None
+
+    def set_told(self, pid: int, told: bool = True) -> None:
+        """Whether it has heard the rules as they are now."""
+        self._update(pid, told=int(told))
 
     def set_state(self, pid: int, state: str, at: float | None = None, running: int = 0) -> None:
         """What a hook reports. Reports can arrive out of order, so an older one says nothing but
@@ -622,8 +631,13 @@ class Store:
             )
             return [self._post(row) for row in rows]
 
-    def snapshot(self, helped: Callable[[int], bool] = lambda pid: True) -> dict[str, Any]:
-        """`helped` says whether something brings posts to a window while nobody types there."""
+    def snapshot(
+        self,
+        helped: Callable[[int], bool] = lambda pid: True,
+        alone: Callable[[int], bool] = lambda pid: False,
+    ) -> dict[str, Any]:
+        """`helped` says whether something brings posts to a window while nobody types there, and
+        `alone` whether the owner lets it work alone."""
         with self._change():
             self._may_wake()
             rows = {row["id"]: row for row in self._open_rows() if not row["away"]}
@@ -651,7 +665,10 @@ class Store:
                 "alerts": self.alerts,
                 "asks": asks,
                 "windows": [
-                    self._card(row, row["id"] in blocked, helped(row["pid"]))
+                    {
+                        **self._card(row, row["id"] in blocked, helped(row["pid"])),
+                        "alone": alone(row["pid"]),
+                    }
                     for row in rows.values()
                 ],
                 "posts": self.posts(limit=100),
@@ -717,6 +734,7 @@ class Store:
     def _public(self, row: Row) -> dict[str, Any]:
         return {
             "id": row["id"],
+            "pid": row["pid"],
             "name": row["name"],
             "emoji": row["emoji"],
             "named": bool(row["named"]),

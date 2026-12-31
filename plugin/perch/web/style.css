@@ -168,6 +168,7 @@ input, textarea {
 .bar .now { opacity: 0.45; }
 .bar i, [role="switch"]::before { forced-color-adjust: none; }
 .more { display: grid; gap: 8px; justify-items: start; padding: 0 0 12px 49px; }
+.more [role="switch"] + p { margin-top: -5px; }
 .avatar {
   flex: none;
   width: 38px;

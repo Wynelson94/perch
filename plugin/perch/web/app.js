@@ -14,6 +14,14 @@ const POSTS = { // when posts don't reach a window by themselves
   typing: 'Gets posts only when you type there.',
   never: 'Gets posts once you type something there.',
 };
+const SWITCHES = { // on each window's card: the name, and what it means
+  alone: [
+    'Works alone',
+    'May push, merge and delete files of its project without asking you, even after a post. ' +
+      'If the project goes live on a push or a merge, that happens too. Everything else still asks.',
+  ],
+  private: ['Private', 'A private window shows only its name and state, no posts.'],
+};
 const REACTIONS = ['👍', '🎉', '😂', '👏', '❤️', '👀', '🙏', '🔥'];
 const POST_MAX = 500;
 const TOP = 100; // posts the server sends by itself
@@ -391,15 +399,25 @@ function windowCard(win) {
   const { id, emoji, job, step, total, running } = win;
   const things = `${running} ${running === 1 ? 'thing' : 'things'}`;
   const does = running && win.state === 'idle' ? `Idle, ${things} running` : STATES[win.state];
-  const about = win.stale_minutes
-    ? [el('span', { className: 'late' }, `No update for ${spell(win.stale_minutes)}`)]
-    : [win.private && 'Private · ', does];
+  const late = `No update for ${spell(win.stale_minutes)}`;
+  const about = [
+    win.private && 'Private · ',
+    win.alone && 'Works alone · ',
+    win.stale_minutes ? el('span', { className: 'late' }, late) : does,
+  ];
   const stand = [];
   if (typeof step === 'number') stand.push(`Step ${step}${total ? ` of ${total}` : ''}`);
   if (win.card_at && !win.stale_minutes) {
     stand.push(stand.length && ' · ', 'updated ', age(win.card_at));
   }
-  const flip = () => act('private', { id, on: !win.private });
+  const switches = Object.entries(SWITCHES).flatMap(([what, [label, means]]) => [
+    button(what, label, () => act(what, { id, on: !win[what] }), {
+      role: 'switch',
+      'aria-checked': String(win[what]),
+      'aria-label': `${label}, ${win.name}`,
+    }),
+    el('p', { className: 'dim' }, means),
+  ]);
   const quiet = win.state === 'idle' && !job && !POSTS[win.posts];
   return el(
     'article',
@@ -432,12 +450,7 @@ function windowCard(win) {
         'div',
         { className: 'more small' },
         !win.private && el('p', { dir: 'auto' }, el('b', {}, 'Done: '), win.done || 'nothing yet'),
-        button('private', 'Private', flip, {
-          role: 'switch',
-          'aria-checked': String(win.private),
-          'aria-label': `Private, ${win.name}`,
-        }),
-        el('p', { className: 'dim' }, 'A private window shows only its name and state, no posts.'),
+        ...switches,
       ),
     ),
   );

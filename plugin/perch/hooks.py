@@ -81,7 +81,7 @@ def _other_perch() -> str:
 def _begins(event: Event, pid: int, at: float) -> Event | None:
     source = event.get("source") or "startup"
     if source != "compact":  # that is the same talk
-        catch.reset(pid, on=source in ("resume", "fork"))
+        catch.reset(pid, on=source in ("resume", "fork"), same_window=source == "clear")
     try:
         client.ensure(START_LIMIT)
     except client.Stuck as e:

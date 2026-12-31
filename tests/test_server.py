@@ -408,6 +408,21 @@ def test_requests_of_the_first_version_are_always_understood(running):
         assert status == (409 if only_on_the_page else 200), (name, fields, reply)
 
 
+def test_only_the_page_lets_a_window_work_alone(running):
+    who = {"pid": ME, "session": "a", "cwd": "/work/app"}
+    as_window(running.port, "/api/window/start", {**who, "source": "startup"})
+    number = running.feed.state()["windows"][0]["id"]
+    on = {"id": number, "pid": ME, "on": True}
+    assert as_window(running.port, "/api/window/alone", on)[0] == 404
+    assert as_window(running.port, "/api/page/alone", on)[0] == 403
+    for reported in ("start", "turn", "card", "join"):
+        more = {"source": "clear"} if reported == "start" else {}
+        as_window(running.port, f"/api/window/{reported}", {**who, **more, "alone": True})
+    assert not running.feed.state()["windows"][0]["alone"]
+    assert as_page(running.port, "POST", "/api/page/alone", {"id": number, "on": True})[0] == 200
+    assert running.feed.state()["windows"][0]["alone"]
+
+
 @pytest.mark.parametrize("table", ["WINDOW", "PAGE"])
 def test_fields_that_may_be_missing_really_may_be_missing(table):
     for name, (action, wanted) in getattr(server, table).items():

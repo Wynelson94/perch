@@ -27,6 +27,7 @@ CONNECTOR = "sends or changes something through a connector"
 TURNS_OFF = "turns a computer off or restarts it"
 UNASKED = "starts an agent that asks nobody"
 UNREADABLE = "is a command that Perch can't read"
+ITSELF = "changes what Perch keeps about your windows"
 
 
 # When it is on: a post is in the window, and the running turn isn't marked as typed. Only the mark
@@ -54,12 +55,29 @@ def turn_ends(pid: int) -> None:
         remove(run_file(pid, kind))
 
 
-def reset(pid: int, on: bool) -> None:
-    """A new chat has no posts in it. A resumed one may."""
-    for kind in ("typed", "turn", "posts"):
+def reset(pid: int, on: bool, same_window: bool = False) -> None:
+    """A new chat has no posts in it. A resumed one may. `same_window`: it begins with /clear, so
+    this can't be another window that got the number of one that is gone."""
+    for kind in ("typed", "turn", "posts") if same_window else ("typed", "turn", "posts", "alone"):
         remove(run_file(pid, kind))
     if on:
         post_entered(pid)
+
+
+# When the owner has switched "Works alone" on for a window, on the page: it may push, merge and
+# delete what belongs to a project, also after a post. Everything else asks as before.
+
+
+def set_alone(pid: int, on: bool) -> None:
+    mark = run_file(pid, "alone")
+    if on:
+        mark.touch()
+    else:
+        remove(mark)
+
+
+def works_alone(pid: int) -> bool:
+    return run_file(pid, "alone").exists()
 
 
 # what it says
@@ -69,7 +87,8 @@ def answer(event: dict[str, Any]) -> dict[str, Any] | None:
     """What Claude Code gets to hear before this call."""
     try:
         where = event.get("cwd") or "", event.get("scratchpad_dir") or ""
-        what = reason(event["tool_name"], event["tool_input"], *where)
+        alone = works_alone(int(os.environ.get("CLAUDE_PID") or 0))
+        what = reason(event["tool_name"], event["tool_input"], *where, alone)
     except Exception:
         what = UNREADABLE
     if what is None:
@@ -110,14 +129,22 @@ _ACTS_OF_CONNECTORS = _ACTS | set(
     scale srem truncate uninstall upgrade wipe xdel zrem""".split()
 )
 _ON_THE_SCREEN = set("browser drag page tab tabs window".split())  # browser_drop, close_tab
+# what `gh pr merge` and `git push` do, through a connector
+_PULLS_BY_CONNECTOR = ("create pull request", "merge pull request", "push files")
+# With these a window could switch the catch off, or "Works alone" on. Only the page may do that.
+_MARKS = re.compile(r"(\.perch|\bPERCH_HOME\}?)[\"']?[\\/]+run\b.*\.(alone|typed|posts)\b", re.S)
 
 
-def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -> str | None:
-    """Why this call needs a yes, or None."""
+def reason(
+    tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "", alone: bool = False
+) -> str | None:
+    """Why this call needs a yes, or None. `alone`: in a window that works alone."""
     if tool in ("Bash", "PowerShell", "Monitor"):
         text = given.get("command") or ""
         shell = "PowerShell" if tool == "PowerShell" else "Bash"
-        return _Check(text, scratch).script(text, shell, cwd or None)
+        if _MARKS.search(text) and not _all_look(text, shell):
+            return ITSELF
+        return _Check(text, scratch, cwd if alone else None).script(text, shell, cwd or None)
     if tool.startswith("mcp__"):
         said = re.findall("[A-Z]?[a-z]+|[A-Z]+", tool.split("__", 2)[-1])
         said = [word.lower() for word in said]
@@ -129,11 +156,13 @@ def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -
         acts -= {"close", "drop"} if _ON_THE_SCREEN & {*said} else set()
         if said[:2] == ["execute", "read"] or (acts == {"run"} and _TRIES & {*said}):
             return None
+        if alone and " ".join(said) in _PULLS_BY_CONNECTOR:
+            return None
         return CONNECTOR if acts and said[0] not in _LOOKS else None
     if tool in ("Artifact", "CodeHost", "RemoteTrigger", "ShareOnboardingGuide"):
         return None if given.get("action") in ("list", "get") else PUBLISHES
     if tool == "ExitWorktree" and given.get("discard_changes"):
-        return THROWS_AWAY
+        return None if alone else THROWS_AWAY
     return None
 
 
@@ -150,6 +179,10 @@ _DELETE = set(
     """rm grm rmdir unlink shred srm trash del erase rd ri remove-item clear-content clc
     clear-recyclebin rimraf del-cli""".split()
 )
+# These take one file after the other, and a folder with all that is in it only when told to.
+_ONE_BY_ONE = set("rm grm rmdir unlink shred srm del erase remove-item".split())
+_WHOLE_FOLDERS = re.compile("-[a-zA-Z]*[rR][a-zA-Z]*|--recursive|/[sS]")
+_EVERYTHING = r"[.!^]*[*?][*?.!^\[\]]*"  # all that is in the folder before it
 # These run the program that comes after them, or a script with a name that can say what it does.
 _RUN_ANOTHER = set(
     """sudo doas env command builtin exec nohup time nice ionice timeout gtimeout caffeinate xargs
@@ -279,6 +312,16 @@ _DELETING_WORD = re.compile(
 _DELETING_OPTION = re.compile("--delete(-(secret-)?keys?)?")
 _SWITCHES_ANYWAY = {"--discard-changes", "--force-create"}  # git switch
 _ITS_FILES = set("checkout clean reset restore rm submodule switch".split())
+# These take git's own way back, or another window's folder.
+_PURGES = set("filter-branch filter-repo reflog gc prune update-ref worktree".split())
+# A push that does more than adding to a branch: it overwrites or deletes something on the server,
+# goes past the project's own check, or sends a tag, and with that often a release.
+_MORE_THAN_A_PUSH = re.compile(
+    r"-[a-zA-Z]*[fd][a-zA-Z]*|--(force|mirror|prune|delete|no-verify|(follow-)?tags|(exec|re[cp]).*)"
+    r"|[+:].+|tag|(.*:)?refs/tags/.*|v?\d+\.\d+.*"
+)
+_NOT_A_PLAIN_SERVER = re.compile(r".*([:/\\$]|heroku|dokku|prod|deploy|live|release).*", re.I)
+_PULLS = [[kind, does] for kind in ("pr", "mr") for does in ("create", "merge")]
 _A_DISK = re.compile("of=/dev/(?!null|std)")
 _ASKS_NOBODY = re.compile("--dangerously-.*|--yolo|--allow-all-tools|(.*=)?bypassPermissions")
 _MAKE = set("make gmake just task rake gradle gradlew mvn mvnw nx turbo".split())
@@ -351,10 +394,14 @@ _CURL_WITH_A_WORD_LONG = set(
 
 
 class _Check:
-    """One call. It follows folders and names as far as they are certain."""
+    """One call. It follows folders and names as far as they are certain. `own`: the folder of the
+    window, when that works alone."""
 
-    def __init__(self, text: str, scratch: str) -> None:
+    def __init__(self, text: str, scratch: str, own: str | None = None) -> None:
         self.text, self.scratch, self.shell = text, _real(scratch), ""
+        self.alone, self.own = own is not None, _real(own or "")
+        if _holds_everything(self.own):
+            self.own = ""
         places = (*TEMPORARY, os.environ.get("TMPDIR") or "")
         self.roots = {self.scratch, *map(_real, places)} - {""}
         self.names: dict[str, str] = {}  # what they surely stand for right now
@@ -466,7 +513,8 @@ class _Check:
         if helps and not name.endswith(".sh"):  # many scripts go ahead anyway
             return None
         if name in _DELETE:
-            return self.deletes(args, cwd)
+            single = name in _ONE_BY_ONE and not any(map(_WHOLE_FOLDERS.fullmatch, args))
+            return self.deletes(args, cwd, whole=not single)
         if name in _RUN_ANOTHER:
             return self.another(name, args, command, cwd)
         if name in ("find", "fd", "fdfind"):
@@ -548,7 +596,7 @@ class _Check:
             return SENDS
         if path and _LOCAL_TASK.match(path[0]):  # as in cargo test deploy
             return None
-        what = self.inside(args, command, cwd)
+        what = self.inside(args, command, None if self.alone and name in _CONTAINERS else cwd)
         if what or tries_out:
             return what
         if _OUT & said:
@@ -673,6 +721,8 @@ class _Check:
             same = {"--delete", "-d"} & {*args} or (name == "rclone" and "sync" in args)
             return self.deletes(_path(args)[-1:], cwd) if same else None
         path = _path(args) or [word[2:] for word in args if word[:2] == "--"]
+        if self.alone and path[:2] in _PULLS and not any(w.startswith("--admin") for w in args):
+            return None
         if path[:1] == ["api"]:
             return self.api(args, command.stdin)
         if ":".join(path[:2]) in own:
@@ -705,14 +755,54 @@ class _Check:
 
     # files
 
-    def deletes(self, args: list[str], cwd: str | None) -> str | None:
+    def deletes(self, args: list[str], cwd: str | None, whole: bool = True) -> str | None:
+        """`whole`: a folder goes with all that is in it."""
         if self.shell == "PowerShell":  # its options have values, and those of cmd begin with /
             valued = re.compile("-(erroraction|ea|warningaction|exclude|include|filter)", re.I)
             pairs = zip(["", *args], args)
             args = [w for before, w in pairs if not valued.fullmatch(before)]
             args = [w for w in args if not re.fullmatch("/[a-z](:.*)?", w, re.I)]
         targets = [target for word in _plain(args) for target in _each_of(word)]
-        return None if targets and all(self.throwaway(t, cwd) for t in targets) else DELETES
+        fine = all(self.throwaway(t, cwd) or self.of_a_project(t, cwd, whole) for t in targets)
+        return None if targets and fine else DELETES
+
+    def of_a_project(self, path: str, cwd: str | None, whole: bool) -> bool:
+        """In a window that works alone: whether this is a part of its git project, or a single file
+        in its folder. That may be one it can't name; a whole folder may not."""
+        if not self.alone:
+            return False
+        if not re.search(r"(?<![${\w])HOME\b", self.text):
+            path = re.sub(r"^\$(HOME\b|\{HOME\})", lambda _: os.path.expanduser("~"), path)
+        path = os.path.expanduser(self.filled(path))
+        if self.shell == "PowerShell":
+            path = path.replace("\\", "/")
+        parts = path.replace(os.sep, "/").split("/")
+        for i, part in enumerate(parts):
+            unknown, everything = re.search(r"[$`{]", part), re.fullmatch(_EVERYTHING, part)
+            if not (unknown or re.search(r"[*?\[]", part)):
+                continue
+            if ".." in parts[i:] or (unknown and whole):  # that can lead anywhere
+                return False
+            whole = whole or bool(everything)
+            parts = [*parts[:i], "x" if unknown else "" if everything else part]
+            break
+        path = "/".join(parts) or "."
+        if not os.path.isabs(path) and cwd is None:
+            return not whole and os.path.normpath(path).split(os.sep)[0] not in (".", "..")
+        folder, name = os.path.split(os.path.join(cwd or "", path))
+        full = os.path.normpath(os.path.join(_real(folder), name))  # of a link only the link goes
+        if ".git" in full.split(os.sep):
+            return full.endswith(".lock")
+        if whole and _has_git(full):
+            return False
+        in_its_folder = bool(self.own) and _inside(full, self.own)
+        return self.mine(os.path.dirname(full)) or (in_its_folder and not whole)
+
+    def mine(self, folder: str | None) -> bool:
+        """Whether this folder is in the window's git project, or in one inside of the window's own
+        folder. For a window in the home folder that's any."""
+        project, own = _project(_real(folder or "")), _project(self.own) or self.own
+        return bool(project) and (not own or project == own or _inside(project, own))
 
     def throwaway(self, path: str, cwd: str | None) -> bool:
         """Something temporary or generated, once names, links and `..` are followed."""
@@ -751,8 +841,9 @@ class _Check:
         names = [name for word, name in pairs if word in ("-name", "-iname")]
         if len(names) == 1 and not {"-o", "-or", ",", "!", "-not"} & {*args}:
             roots = [f"{root}/{names[0]}" for root in roots]
-        if "-delete" in args:
-            return self.deletes(roots, cwd)
+        what = self.deletes(roots, cwd) if "-delete" in args else None
+        if what:
+            return what
         for i, word in enumerate(args):
             if word in _FOR_EACH:
                 for root in roots:
@@ -835,7 +926,8 @@ class _Check:
         dry = "n" in letters or "--dry-run" in options
         order = plain[:1]
         if verb == "push" or (verb in ("lfs", "subtree") and order == ["push"]):
-            return None if dry else PUSHES
+            fine = self.alone and verb == "push" and self.adds_to_a_branch(args[1:])
+            return None if dry or fine else PUSHES
         if verb == "send-email":
             return SENDS
         if verb == "submodule" and order == ["foreach"]:
@@ -874,7 +966,19 @@ class _Check:
             lost = lost and not (plain[1:] and all(self.throwaway(p, cwd) for p in plain[1:]))
         elif lost and cwd and self.throwaway(cwd, cwd):
             lost = verb not in _ITS_FILES and _linked(cwd)
+        purges = verb in _PURGES or order == ["clear"] or (verb == "clean" and letters & {"x", "X"})
+        if self.alone and not purges and self.mine(cwd):
+            return None
         return THROWS_AWAY if lost else None
+
+    def adds_to_a_branch(self, args: list[str]) -> bool:
+        """A plain push, to a server that the project knows by name."""
+        pairs = zip(["", *args], args)
+        args = [word for before, word in pairs if before not in ("-o", "--push-option")]
+        server = "".join(_plain(args)[:1])
+        return not (
+            any(map(_MORE_THAN_A_PUSH.fullmatch, args)) or _NOT_A_PLAIN_SERVER.match(server)
+        )
 
 
 def _program(word: str) -> str:
@@ -921,6 +1025,29 @@ def _real(path: str) -> str:
     return os.path.realpath(path) if path else ""
 
 
+def _inside(path: str, folder: str) -> bool:
+    return path.startswith(folder.rstrip(os.sep) + os.sep) and path != folder
+
+
+def _has_git(folder: str) -> bool:
+    return os.path.lexists(os.path.join(folder, ".git"))
+
+
+def _holds_everything(folder: str) -> bool:
+    """The home folder, or one above it."""
+    person = _real(os.path.expanduser("~"))
+    return folder == person or _inside(person, folder)
+
+
+def _project(folder: str) -> str:
+    """The git project that this folder is in."""
+    while folder and not _has_git(folder):
+        folder, before = os.path.dirname(folder), folder
+        if folder == before:
+            return ""
+    return "" if _holds_everything(folder) else folder
+
+
 def _generated(name: str) -> bool:
     return name in _GENERATED or name.endswith((".pyc", ".egg-info", ".tsbuildinfo"))
 
@@ -958,7 +1085,7 @@ def _comes_here(args: list[str]) -> bool:
 
 def _linked(folder: str) -> bool:
     """A git worktree whose branches, tags and stashes are those of a repository elsewhere."""
-    while not os.path.lexists(os.path.join(folder, ".git")):
+    while not _has_git(folder):
         folder, before = os.path.dirname(folder), folder
         if folder == before:
             return False
@@ -975,6 +1102,13 @@ def _changes(text: str) -> bool:
     if not re.search(r"\\'|\bexecute\b", text, re.I):  # there a quote goes on, or is a command
         text = _SQL_QUOTED.sub(kept, text)
     return bool(_SQL.search(text))
+
+
+def _all_look(text: str, shell: str) -> bool:
+    try:
+        return all(_only_looks(one.words, one.files) for one in commands(text, shell))
+    except Unreadable:
+        return False
 
 
 def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool:
