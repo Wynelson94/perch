@@ -105,9 +105,9 @@ def test_a_new_window_gets_the_house_rules(feed):
     assert window(feed)["name"] == "docs" and window(feed)["folder"] == "docs"
 
 
-def test_the_person_is_told_nothing_when_the_page_is_open(feed):
-    with feed.page():
-        answer = begin()
+def test_a_summarized_talk_gets_the_rules_again_and_the_person_no_note(feed):
+    begin()
+    answer = begin("compact")
     assert said(answer, "SessionStart") and "systemMessage" not in answer
 
 

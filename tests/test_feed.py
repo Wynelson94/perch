@@ -106,10 +106,12 @@ def test_at_the_last_step_a_window_is_asked_how_it_went(feed, clock):
     assert feed.card(ME, job="Private", step=1, total=1)["text"] == "Card updated."
 
 
-def test_the_person_is_told_how_to_open_the_page_only_when_it_is_closed(feed):
+def test_the_person_reads_which_window_this_is(feed):
+    """And how to open the page, when it isn't open."""
     assert "perch open" in start(feed)["note"]
     with feed.page():
-        assert "note" not in start(feed)
+        note = start(feed, title="docs")["note"]
+        assert note == f"Perch: this window is @docs {feed.state()['windows'][0]['emoji']}."
     assert "note" not in start(feed, source="compact")  # in the middle of work
 
 
