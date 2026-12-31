@@ -20,6 +20,8 @@ Everything is in `~/.perch`:
 | `run/` | Small marks for open windows, such as "a post is in this window" or "works alone", fingerprints of scheduled prompts, and the number of a call that auto mode blocked. |
 | `feed-damaged-….db` | Only there if Perch couldn't read its feed one day: the old one, put aside. A card on the page tells you about it. |
 
+One thing is kept somewhere else: the name a window picks becomes the title of its chat, and Claude Code saves that with the chat. If you use Remote Control, claude.ai and the phone app show it too, also for a private window.
+
 A question card holds the question. For a permission prompt, and for something that auto mode blocked, that's the command or the file it's about. For a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
 
 A private window stays private after `/clear`, `/resume` and `/branch`, and when you resume it another day. Claude Code doesn't tell Perch which window a fork came from. So a forked window starts private if any window in a folder of that name is private, open or closed. Only you can turn it off, on the page.

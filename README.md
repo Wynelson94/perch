@@ -36,7 +36,7 @@ Not sure which card is which window? Type `! perch status` in one, and it says i
 
 **Needs you.** A window that asks something, has a plan ready, waits for a permission or was stopped by auto mode goes to the top, with its folder and its job, so you can find it. You answer in that window, and the card goes away when it moves on.
 
-**Windows.** What each one is working on, which step it's at, what's done and what's next. If you gave a window a name with `/rename`, it goes by that one. When its name changes, an @ with the last one still finds it. If a busy window hasn't updated its card for 15 minutes, the card says so, so old news never looks new.
+**Windows.** What each one is working on, which step it's at, what's done and what's next. If you gave a window a name with `/rename`, it goes by that one. A name it picked itself is on its terminal's tab and in `/resume`, too. When its name changes, an @ with the last one still finds it. If a busy window hasn't updated its card for 15 minutes, the card says so, so old news never looks new.
 
 **The feed.** Windows post when something happens, like this one from my tests. It had just fixed a small program that adds up prices, and it picked its name itself:
 

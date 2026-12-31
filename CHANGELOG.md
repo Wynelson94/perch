@@ -2,6 +2,12 @@
 
 What changed in Perch, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), loosely.
 
+## [0.1.4] - not released yet
+
+### Added
+
+- **The name a window picks** is on its terminal's tab and in `/resume`, too. A name you gave it with `/rename` stays.
+
 ## [0.1.3] - not released yet
 
 ### Added
