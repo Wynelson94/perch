@@ -13,7 +13,7 @@
 
 | | Automated tests | Real windows |
 |---|---|---|
-| Mac | Python 3.9 and 3.14 | Claude Code 2.1.358. All [16 scenes](docs/REAL-WINDOWS.md) with Opus and with Haiku, a few tries with Sonnet |
+| Mac | Python 3.9 and 3.14 | Claude Code 2.1.358. All [17 scenes](docs/REAL-WINDOWS.md) with Opus, Sonnet and Haiku |
 | Linux | Debian 12 and 13, Ubuntu 24.04, Fedora 45, Rocky Linux 9 and Alpine 3.25, in containers, with Python 3.9 to 3.15 | not yet |
 | Windows | not yet | not yet |
 
