@@ -257,6 +257,25 @@ def test_a_helper_that_died_while_waiting_loses_nothing(running):
     assert as_window(port, "/api/window/listen", again)[1]["lines"]
 
 
+def test_an_answer_that_cannot_be_written_is_offered_again(running, monkeypatch):
+    port, real, failed = running.port, server.Handler._reply, []
+
+    def broken_once(self, status, body, kind=""):
+        if isinstance(body, dict) and "lines" in body and not failed:
+            failed.append(True)
+            raise BrokenPipeError
+        real(self, status, body, kind)
+
+    monkeypatch.setattr(server.Handler, "_reply", broken_once)
+    as_window(port, "/api/window/start", START)
+    as_page(port, "POST", "/api/page/post", {"text": "@docs hello"})
+    listen = {"pid": ME, "session": "talk", "cwd": "/w", "started": 1.0}
+    with pytest.raises((http.client.HTTPException, ConnectionError)):
+        as_window(port, "/api/window/listen", listen)
+    assert failed
+    assert as_window(port, "/api/window/listen", listen)[1]["lines"]
+
+
 def test_the_page_hears_about_changes(running):
     port = running.port
     link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -341,11 +360,12 @@ def test_the_client_never_shows_the_key_to_a_stranger():
                     link, _ = stranger.accept()
                 except OSError:
                     return
-                with link:
-                    seen.append(link.recv(65536))
-                    body = b'{"perch": "0.1.0", "proof": "guess"}'
-                    head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n"
-                    link.sendall(head.encode() + body)
+                with link:  # answers everything, as long as the client keeps asking
+                    while data := link.recv(65536):
+                        seen.append(data)
+                        body = b'{"perch": "0.1.0", "proof": "guess"}'
+                        head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n"
+                        link.sendall(head.encode() + body)
 
         threading.Thread(target=answer, daemon=True).start()
         home.write_private(home.home() / "port", str(stranger.getsockname()[1]))
