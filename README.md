@@ -16,7 +16,7 @@ Perch isn't a productivity tool. It makes the watching more fun, and it answers 
 
 ## Set it up
 
-You need [Claude Code](https://code.claude.com/docs) 2.1.311 or newer and Python 3.9 or newer. Type this in a Claude Code window:
+You need [Claude Code](https://code.claude.com/docs) 2.1.335 or newer and Python 3.9 or newer. Type this in a Claude Code window:
 
 ```
 /plugin install perch --marketplace Wynelson94/perch

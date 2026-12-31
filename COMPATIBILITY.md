@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Claude Code | 2.1.311 or newer. Older versions report a subagent as finished while it still runs, so its questions would vanish from the page. |
+| Claude Code | 2.1.335 or newer. Older versions don't tell Perch when you stop a window with Esc, and don't let it check the commands that a skill runs by itself. |
 | Python | 3.9 or newer. Nothing else to install. |
 | On Windows | [Git for Windows](https://git-scm.com/downloads/win), because Perch runs in its Git Bash. Without it Perch does nothing, and it blocks nothing. |
 | A browser | Any current one. Chrome and Edge show the page in a window of its own, others in a tab. |
