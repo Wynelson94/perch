@@ -630,6 +630,17 @@ def test_what_was_next_goes_when_the_work_goes_on(store):
         assert card(store, 1)["next"] == left, update
 
 
+def test_what_is_erased_is_gone_from_the_file_too(tmp_path):
+    """SQLite leaves it there, unless it's told otherwise or was built by Apple. A short text would
+    be written over by chance."""
+    store = Store(tmp_path / "feed.db")
+    add(store, 1, "docs")
+    store.ask(1, "permission", "psql -c MARMALADE" + " and more" * 20)
+    store.clear_asks(1)
+    store.close()
+    assert b"MARMALADE" not in (tmp_path / "feed.db").read_bytes()
+
+
 def test_long_card_text_is_cut_visibly(store):
     add(store, 1)
     store.set_card(1, job="j" * 300, next="n" * 300, done="d" * 500)

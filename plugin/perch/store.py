@@ -117,6 +117,7 @@ class Store:
     def _open(self) -> None:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA synchronous = NORMAL")
+        self._db.execute("PRAGMA secure_delete = ON")  # or what is erased stays in the file
         with self._change():
             version = self._one("PRAGMA user_version")[0]
             if version > VERSION:
