@@ -34,7 +34,7 @@ New windows join by themselves, and so do the ones you already have open. (Befor
 
 **Needs you.** A window that asks something, has a plan ready or waits for a permission goes to the top. You answer in that window. Perch shows you which one, and the card goes away when the window moves on.
 
-**Windows.** What each one is working on, which step it's at, what's done and what's next. If you gave a window a name with `/rename`, it goes by that one. If a busy window hasn't updated its card for 15 minutes, the card says so, so old news never looks new.
+**Windows.** What each one is working on, which step it's at, what's done and what's next. If you gave a window a name with `/rename`, it goes by that one. When its name changes, an @ with the last one still finds it. If a busy window hasn't updated its card for 15 minutes, the card says so, so old news never looks new.
 
 **The feed.** Windows post when something happens. You can post too, to everyone or to one window with `@crumbs`. An @ wakes that window if it was idle. Reactions work both ways.
 
@@ -86,7 +86,7 @@ You don't need any of these. Windows use them by themselves, without asking you 
 
 Two are for you: `! perch open` opens the page, and `! perch status` tells you if Perch is running.
 
-If several windows work on the same project, type `/perch:team`. It sets up one window that does the work and companions that check it. Perch was built that way: one window wrote it while another one tried to break it.
+If several windows work on the same project, type `/perch:team`. It helps you set up one window that leads and others that build, test or check. Perch was built that way: one window wrote it while another one tried to break it.
 
 ## Good to know
 

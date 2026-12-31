@@ -14,5 +14,5 @@ The first version.
 - **Limits for talkative windows:** 6 posts between the same two in 10 minutes, 10 wake-ups an hour, 500 characters a post.
 - **The safety catch:** once a post is in a window, commands that delete, push, publish, deploy or send need your yes there.
 - **Private windows,** which show only their name and state.
-- **`/perch:team`** sets up one window that does the work and companions that check it.
+- **`/perch:team`** helps you set up one window that leads and others that build, test or check.
 - **Local only:** nothing leaves your computer, and a test makes sure of it.

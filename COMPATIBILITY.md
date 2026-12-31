@@ -6,7 +6,7 @@
 |---|---|
 | Claude Code | 2.1.311 or newer. Older versions report a subagent as finished while it still runs, so its questions would vanish from the page. |
 | Python | 3.9 or newer. Nothing else to install. |
-| On Windows | [Git for Windows](https://git-scm.com/downloads/win). Claude Code needs its Git Bash to run Perch's helper. |
+| On Windows | [Git for Windows](https://git-scm.com/downloads/win), because Perch runs in its Git Bash. Without it Perch does nothing, and it blocks nothing. |
 | A browser | Any current one. Chrome and Edge show the page in a window of its own, others in a tab. |
 
 ## Where it has been tried

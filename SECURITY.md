@@ -45,20 +45,22 @@ One of Perch's hooks lets a window run its everyday commands without a permissio
 
 **What it does.** It asks for your yes in that window, even for commands you had allowed before. In a window that never asks (`bypassPermissions` or `dontAsk`), it says no, and you have to type the request there. If the check itself breaks, it asks.
 
-**What it looks for.** Commands that delete, throw away work in git, push, publish, deploy, send something out, or change something online or in a database. Connector tools whose names say send, delete, merge and the like. Deleting temporary or generated files doesn't ask, such as things in `/tmp`, `node_modules` or `dist`.
+**What it looks for.** Commands that delete, throw away work in git, push, publish, deploy, send something out, change something online or in a database, turn the computer off, or start an agent that asks nobody. Connector tools whose names say send, delete, merge and the like. Deleting temporary or generated files doesn't ask, such as things in `/tmp`, `node_modules` or `dist`.
 
 ### What gets past it
 
 **What it leaves alone on purpose**, because windows do it all day:
 
 - overwriting and moving files: `> notes.txt`, `cp`, `mv`, `sed -i`, `tee`, `truncate`, `dd`, `ln -sf`
-- `git rebase --abort`, `git merge --abort` and `crontab`
+- `git rebase --abort` and `git merge --abort`
+- `crontab jobs.txt`, which replaces your schedule
 
 **What it can't see**, because it reads the command and not what's behind it:
 
 - code in another language: `python3 -c '…'`, `node -e '…'`, `perl -e '…'`
-- a script, a make target or a git alias with a harmless name: `bash x.sh`, `make x`, `git undo`
-- a script that was written or downloaded a step earlier
+- a script, a make target or a git alias with a harmless name: `bash x.sh`, `make x`, `git undo`, `git -c alias.p=push p`
+- a script that was written or downloaded a step earlier: `curl -so x.sh https://… && bash x.sh`
+- a program it doesn't know, when nothing in the command says delete, deploy, push or send: `svn commit`, `launchctl bootout`
 - names it can't fill in: `one$i`, or `rm -rf dist/$X` when `$X` leads somewhere else
 - a command for later: `trap 'rm -rf src' EXIT`
 - a server picked by an option: `docker --context prod compose up -d`
