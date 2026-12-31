@@ -210,13 +210,10 @@ class Store:
                     session,
                 )
             )
-            if source == "fork":  # nothing says which window was forked, so its folder has to do
+            if source == "fork" and (row is None or row["session"] == session):
+                # not /branch in this window: nothing says which one it was, so the folder has to do
                 private = private or bool(
-                    self._one(
-                        "SELECT 1 FROM windows WHERE private AND folder = ?"
-                        " AND (closed_at IS NULL OR closed_at > ?)",
-                        *(folder, self.now() - 3600),
-                    )
+                    self._one("SELECT 1 FROM windows WHERE private AND folder = ?", folder)
                 )
             if row is None and source in ("resume", "listen"):  # the helper can be faster
                 row = self._reopen(pid, session)

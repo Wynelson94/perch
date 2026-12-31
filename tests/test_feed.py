@@ -409,6 +409,15 @@ def test_a_window_that_ended_is_not_brought_back_by_its_helper(feed):
     assert names(feed) == ["docs"]
 
 
+def test_a_number_that_is_used_again_is_a_new_window(feed, dead_pid, monkeypatch):
+    """Also when Perch was started anew and has only heard of the old one that it ended."""
+    feed.end(dead_pid)
+    feed.sweep()
+    monkeypatch.setattr("perch.system.alive", lambda pid: True)
+    listen(feed, pid=dead_pid)
+    assert len(names(feed)) == 1
+
+
 @pytest.mark.parametrize("first", ["the hook", "the helper", "a prompt"])
 def test_a_crashed_window_gets_its_card_back_when_its_talk_goes_on(feed, dead_pid, first):
     start(feed, pid=dead_pid, title="docs")  # nobody noticed yet that it is gone

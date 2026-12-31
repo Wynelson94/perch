@@ -133,6 +133,22 @@ def test_a_fork_of_a_private_window_starts_private(store):
     assert not store.start(7, "talk-d", "/work/client", None, "startup")["private"]
 
 
+def test_a_fork_starts_private_however_long_ago_the_private_window_closed(store, clock):
+    store.set_private(store.start(1, "talk-a", "/work/client", "docs", "startup")["id"], True)
+    store.end(1)
+    clock.tick(30 * 86400)
+    assert store.start(9, "talk-b", "/work/client", None, "fork")["private"]
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_a_branch_in_a_window_leaves_it_as_it_is(store, private):
+    """There the window is known, and what its folder's other windows are says nothing."""
+    store.set_private(store.start(1, "talk-a", "/work/client", "docs", "startup")["id"], True)
+    mine = store.start(2, "talk-b", "/work/client", "tests", "startup")
+    store.set_private(mine["id"], private)
+    assert bool(store.start(2, "talk-c", "/work/client", None, "fork")["private"]) == private
+
+
 def test_a_window_at_work_stays_at_work_when_a_delivery_failed(store):
     add(store, 1, "docs")
     store.set_state(1, "working")

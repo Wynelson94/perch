@@ -411,7 +411,7 @@ class Feed:
             number = file.name.split(".")[0]
             if not (number.isdigit() and system.alive(int(number))) or _left_over(file):
                 remove(file)
-        known = {*self._helpers, *self._handed, *self._joined}
+        known = {*self._helpers, *self._handed, *self._joined, *self._ended}
         for pid in [pid for pid in known if not system.alive(pid)]:
             self._helpers.pop(pid, None)
             self._handed.pop(pid, None)
