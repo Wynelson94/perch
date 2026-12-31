@@ -20,18 +20,27 @@ from typing import IO, Callable
 ONLY_ME = 0o777 if os.name == "nt" else 0o700
 
 
+def place() -> Path:
+    return Path(os.environ.get("PERCH_HOME") or Path.home() / ".perch")
+
+
 def home() -> Path:
-    path = Path(os.environ.get("PERCH_HOME") or Path.home() / ".perch")
+    path = place()
     path.mkdir(mode=ONLY_ME, parents=True, exist_ok=True)
     return path
 
 
+def unusable(error: Exception) -> str:
+    """What the person reads when this folder doesn't work."""
+    return f"{place()} can't be used: {getattr(error, 'strerror', None) or error}."
+
+
 def run_file(pid: int, kind: str) -> Path:
-    """A small file about one window. `posts`: post text has entered it. `catch`: the safety catch
-    is on. `turn`: a turn is running. `tell`, or `tell.` and the name of a subagent: the feed has
-    to hear of its next step. `crons`: fingerprints of its scheduled prompts. After an update a
-    window can have parts of the old and the new version for a while, so these names keep their
-    meaning."""
+    """A small file about one window. `posts`: post text has entered it, so the safety catch is on.
+    `typed`: except in this turn, which someone started by typing. `turn`: a turn is running.
+    `tell`, or `tell.` and the name of a subagent: the feed has to hear of its next step. `crons`:
+    fingerprints of its scheduled prompts. After an update a window can have parts of the old and
+    the new version for a while, so these names keep their meaning."""
     folder = home() / "run"
     folder.mkdir(mode=ONLY_ME, exist_ok=True)
     return folder / f"{pid}.{kind}"
@@ -96,6 +105,12 @@ def open_log(name: str) -> IO[bytes]:
     small = not path.exists() or path.stat().st_size < 1_000_000
     mode = os.O_CREAT | os.O_WRONLY | (os.O_APPEND if small else os.O_TRUNC)
     return open(os.open(path, mode, 0o600), "ab")
+
+
+def last_line(name: str) -> str:
+    """Of a log."""
+    lines = (home() / name).read_text(encoding="utf-8", errors="replace").splitlines()
+    return next((line for line in reversed(lines) if line.strip()), "")
 
 
 def fault(error: BaseException) -> str:

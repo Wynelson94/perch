@@ -54,7 +54,7 @@ NESTED = [
     "echo $(one $(two a))",
     'echo "$(one "$(two "a")")"',
     "one <<EOF\n$(two a) `three`\nEOF",
-    "one \"$(cat <<'EOF'\nit's $(three) )\nEOF\n)\"; two",
+    "one \"$(two <<'EOF'\nit's $(three) )\nEOF\n)\"; two",
     "cat <(one a) <(two)",
     "x=$(one a) two",
     "echo $(( $(one | wc -l) + 1 ))",

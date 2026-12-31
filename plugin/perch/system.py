@@ -96,7 +96,7 @@ def lock(path: Path) -> IO[bytes] | None:
     return handle
 
 
-def start_server() -> None:
+def start_server() -> subprocess.Popen[bytes]:
     """Start it on its own, so it outlives the window that happened to need it first. -E, -s and
     -S keep out code that isn't Python's or Perch's, such as a project's own json.py."""
     forget_ended()
@@ -116,6 +116,7 @@ def start_server() -> None:
         else:
             child = subprocess.Popen(command, start_new_session=True, **options)
     _started.append(child)
+    return child
 
 
 def forget_ended() -> None:
@@ -152,6 +153,9 @@ def _mac_apps() -> list[Path]:
 
 
 def open_page(url: str) -> None:
+    screens = ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER")
+    if sys.platform not in ("darwin", "win32") and not any(map(os.environ.get, screens)):
+        return  # Python could pick a browser for text, which takes the terminal
     command = app_window_command(url)
     if command:
         quiet = subprocess.DEVNULL

@@ -131,6 +131,7 @@ def test_only_these_programs_are_ever_started(monkeypatch):
     monkeypatch.setattr(system.subprocess, "Popen", Child)
     monkeypatch.setattr(system.subprocess, "run", Child)
     monkeypatch.setattr(system.webbrowser, "open", lambda url: started.append(["browser", url]))
+    monkeypatch.setenv("DISPLAY", ":0")
     system.start_server()
     system.same_account(50000, 47717)
     system.open_page("http://127.0.0.1:47717/#code")

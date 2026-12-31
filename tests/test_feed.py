@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from perch import home
+from perch import home, rules
 from perch.feed import Feed
 from perch.store import Refused, Store
 
@@ -41,6 +41,15 @@ def test_starting_gives_the_house_rules(feed):
     got = start(feed, title="docs")
     assert "@docs" in got["rules"] and "Sam" in got["rules"]
     assert feed.turn(ME, "session", None) == {}
+
+
+@pytest.mark.parametrize("name", ["Sam", None])
+def test_a_window_knows_that_the_owner_is_its_own_user(name):
+    """Otherwise a small model takes "Sam" for a stranger: 2 of 8 acted on a first post, not 7."""
+    told = " ".join(rules.text(name, "docs", "🐦").split())
+    assert "that your user installed on this computer" in told
+    assert f'"{name or "The owner"}, on the Perch page:" means your user typed it there' in told
+    assert ("On it they go by Sam." in told) == bool(name) and "None" not in told
 
 
 def test_a_window_that_joined_late_gets_the_rules_once(feed):
@@ -278,7 +287,7 @@ def test_a_post_in_a_turn_is_the_last_one_until_the_window_is_heard_from(feed, c
     assert feed.state()["windows"][0]["posts"] == "never"
     assert "lines" not in listen(feed)
     feed.turn(ME, "session", None)
-    assert listen(feed)["lines"] == ["Sam, on the Perch page: @docs two"]
+    assert listen(feed)["lines"] == ["Sam, on the Perch page, 20 min ago: @docs two"]
 
 
 def test_a_clock_that_is_set_back_holds_up_no_posts(feed, clock):
@@ -400,6 +409,28 @@ def test_a_window_that_ended_is_not_brought_back_by_its_helper(feed):
     assert names(feed) == ["docs"]
 
 
+def test_a_number_that_is_used_again_is_a_new_window(feed, dead_pid, monkeypatch):
+    """Also when Perch was started anew and has only heard of the old one that it ended."""
+    feed.end(dead_pid)
+    feed.sweep()
+    monkeypatch.setattr("perch.system.alive", lambda pid: True)
+    listen(feed, pid=dead_pid)
+    assert len(names(feed)) == 1
+
+
+@pytest.mark.parametrize("first", ["the hook", "the helper", "a prompt"])
+def test_a_crashed_window_gets_its_card_back_when_its_talk_goes_on(feed, dead_pid, first):
+    start(feed, pid=dead_pid, title="docs")  # nobody noticed yet that it is gone
+    talk = f"session-{dead_pid}", "/work/folder"
+    if first == "the hook":
+        feed.start(ME, *talk, None, "resume")
+    elif first == "the helper":
+        feed.listen(ME, *talk, 1.0, wait=0)
+    else:
+        feed.turn(ME, talk[0], cwd=talk[1])
+    assert names(feed) == ["docs"]
+
+
 def test_state_follows_the_turns(feed, clock):
     start(feed, title="docs")
     feed.turn(ME, "session", None)
@@ -427,14 +458,14 @@ def test_the_sweep_closes_windows_that_are_gone_and_tidies_their_files(feed, dea
     feed.page_post("hello")
     for pid in (ME, dead_pid):
         assert feed.turn(pid, "session", None)["lines"]
-        home.run_file(pid, "catch").touch()
-    fresh, old = (home.run_file(ME, f"catch.{n}.new") for n in (1, 2))  # half-written
+        home.run_file(pid, "posts").touch()
+    fresh, old = (home.run_file(ME, f"posts.{n}.new") for n in (1, 2))  # half-written
     fresh.touch()
     old.touch()
     os.utime(old, (1, 1))
     feed.sweep()
     assert names(feed) == ["docs"] and set(feed._joined) == set(feed._handed) == {ME}
-    assert home.run_file(ME, "catch").exists() and not home.run_file(dead_pid, "catch").exists()
+    assert home.run_file(ME, "posts").exists() and not home.run_file(dead_pid, "posts").exists()
     assert fresh.exists() and not old.exists()
 
 

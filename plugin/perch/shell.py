@@ -105,7 +105,7 @@ class _Line:
 
 class _Bash:
     escape, single, double, spaces = "\\", "'", '"', ""
-    blocks: tuple[str, ...] = ("if", "while", "until", "for", "case", "select")
+    blocks: tuple[str, ...] = ("if", "while", "until", "for", "case", "select", "foreach", "repeat")
     reserved = ("if", "then", "elif", "else", "while", "until", "do", "!", "coproc")
     plain = re.compile(r"""[^\s'"\\$`#;&|()<>]+""")
     within_quotes = re.compile(r"""[^"\\$`]+""")

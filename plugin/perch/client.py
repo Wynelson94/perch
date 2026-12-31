@@ -25,6 +25,10 @@ class Down(Exception):
     """Perch's server isn't answering."""
 
 
+class Stuck(Down):
+    """It can't start, or something is wrong with it. The text is for the person."""
+
+
 class Refused(Exception):
     """The server said no; the text is safe to show."""
 
@@ -54,6 +58,8 @@ def call(path: str, body: dict[str, Any] | None = None, timeout: float = 1.0) ->
         status, reply = _read(link)
     if status in (400, 409):
         raise Refused(reply.get("error", ""))
+    if status == 500:
+        raise Stuck(f"Something went wrong in Perch. {home.place() / 'server.log'} says what.")
     if status != 200:
         raise Down(f"answer {status}")
     return reply
@@ -111,16 +117,21 @@ def ensure(timeout: float = 5.0) -> None:
             call("/api/quit")
     except Down:
         pass
-    end, next_try, pause = time.monotonic() + timeout, 0.0, 0.05
+    end, next_try, pause, child = time.monotonic() + timeout, 0.0, 0.05, None
     while time.monotonic() < end:
         if time.monotonic() >= next_try:  # an old server may need a moment to let go
-            system.start_server()
+            try:
+                child = system.start_server()
+            except OSError as e:
+                raise Stuck(f"Perch can't start. {home.unusable(e)}") from e
             next_try = time.monotonic() + 1.0
         time.sleep(pause)
         pause = min(pause * 1.5, 0.5)
         with contextlib.suppress(Down):
             if _version(hello()["perch"]) >= _version(__version__):
                 return
+        if child and child.poll() == 1:  # it said why
+            raise Stuck(f"Perch can't start. {home.last_line('server.log')}")
     raise Down(f"the server didn't start; see {home.home() / 'server.log'}")
 
 

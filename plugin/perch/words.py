@@ -76,6 +76,14 @@ def _fit(word: str, room: int) -> int:
     return len(word)
 
 
+def ago(seconds: float) -> str:
+    minutes = max(0, int(seconds // 60))
+    if minutes < 60:
+        return f"{minutes} min ago" if minutes else "just now"
+    hours, days = minutes // 60, minutes // 1440
+    return f"{days} day{'s' if days > 1 else ''} ago" if days else f"{hours} h ago"
+
+
 def lines(label: str, text: str) -> list[str]:
     """Split a post so nothing is cut off. Later lines start with a mark, so text inside a post
     can never look like a new label."""

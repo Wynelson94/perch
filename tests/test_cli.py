@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import io
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import time
+from unittest.mock import Mock
 
 import pytest
 from live import launched
@@ -342,6 +345,41 @@ def test_when_perch_cannot_be_reached_the_sandbox_is_named(perch, monkeypatch):
         assert (code, out) == (1, "") and "sandbox.excludedCommands" in err and "perch *" in err
 
 
+def test_the_reason_why_perch_cannot_start_is_named(perch, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PID", str(ME))
+    (home.home() / "feed.db").mkdir()
+    for words in (["read"], ["post", "hello"], ["open"]):
+        code, out, err = perch(*words)
+        assert (code, out) == (1, "") and str(home.home()) in err and "sandbox" not in err
+
+
+@pytest.mark.parametrize("who", ["this command", "the server it started"])
+@pytest.mark.parametrize("why", ["Operation not permitted", "Read-only file system"])
+def test_what_a_sandbox_refuses_is_named_with_the_way_out(perch, monkeypatch, who, why):
+    def refused(name=""):
+        raise OSError(errno.EPERM, why)
+
+    if who == "this command":
+        monkeypatch.setattr(client.system, "open_log", refused)
+    else:
+        monkeypatch.setattr(client.system, "start_server", lambda: Mock(poll=lambda: 1))
+        (home.home() / "server.log").write_text(f"{home.unusable(OSError(errno.EPERM, why))}\n")
+    err = perch("read")[2]
+    assert why in err and "sandbox.excludedCommands" in err
+
+
+def test_a_fault_inside_perch_is_not_blamed_on_a_sandbox(feed, perch, monkeypatch):
+    def full(feed, **given):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setitem(server.WINDOW, "read", (full, server.WINDOW["read"][1]))
+    monkeypatch.setattr(server.Feed, "status", full)
+    for word in ("read", "status"):
+        code, out, err = perch(word)
+        assert (code, out) == (1, "") and "server.log" in err
+        assert "sandbox" not in err and "isn't running" not in err
+
+
 def test_words_from_powershell(feed, perch):
     """Windows PowerShell breaks quotes when it starts a program, so perch.ps1 packs the words."""
     said = 'say "hi" & \\ é 🎉'
@@ -402,12 +440,13 @@ def test_a_fault_is_written_down_without_what_it_was_about(report, monkeypatch, 
 
 
 def test_a_log_that_cannot_be_written_stops_nothing(feed, report):
-    run_file(ME, "posts").touch()
+    for kind in ("posts", "typed"):
+        run_file(ME, kind).touch()
     log = home.home() / "hooks.log"
     log.unlink(missing_ok=True)
     log.mkdir()
     report("hook", {"hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>\nx"})
-    assert run_file(ME, "catch").exists()
+    assert not run_file(ME, "typed").exists()
     assert report("catch", {"tool_name": "Bash", "tool_input": {"command": "ls"}})[1] == "ok\n"
 
 

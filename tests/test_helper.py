@@ -32,9 +32,9 @@ class Window:
         self.pid = self.program.pid
         self.helpers = []
 
-    def helper(self, **more):
+    def helper(self, heard=True, **more):
         env = {**os.environ, "CLAUDE_PID": str(self.pid), "CLAUDE_CODE_SESSION_ID": "talk", **more}
-        started = Helper([sys.executable, "-E", "-s", "-S", str(MAIN), "listen"], env)
+        started = Helper([sys.executable, "-E", "-s", "-S", str(MAIN), "listen"], env, heard)
         self.helpers.append(started)
         return started
 
@@ -47,18 +47,20 @@ class Window:
         for one in self.helpers:
             one.program.kill()
             one.program.wait()
-            one.reader.join(5)
+            if one.reader.is_alive():
+                one.reader.join(5)
             one.program.stdout.close()
 
 
 class Helper:
-    def __init__(self, command, env):
+    def __init__(self, command, env, heard=True):
         self.program = subprocess.Popen(
             command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
         )
         self.said = queue.Queue()
         self.reader = threading.Thread(target=self._read, daemon=True)
-        self.reader.start()
+        if heard:
+            self.reader.start()
 
     def _read(self):
         with contextlib.suppress(OSError, ValueError):
@@ -99,10 +101,11 @@ def test_it_prints_the_posts_for_its_window(running, window):
     begin(running, window)
     it = window.helper()
     listening(running, window)
+    home.run_file(window.pid, "typed").touch()
     running.feed.page_post("@docs go with papaya 🎉")
     assert it.says() == "Sam, on the Perch page: @docs go with papaya 🎉\n"
-    for kind in ("posts", "catch"):  # before Claude can have read it
-        assert home.run_file(window.pid, kind).exists()
+    assert home.run_file(window.pid, "posts").exists()  # before Claude can have read it
+    assert not home.run_file(window.pid, "typed").exists()
     assert it.runs()
 
 
@@ -189,7 +192,7 @@ def test_it_goes_quiet_for_a_newer_one(running, window, monkeypatch):
 def test_a_helper_nobody_listens_to_ends_and_loses_nothing(running, window):
     """/reload-plugins can close its output before it ends the program."""
     begin(running, window)
-    it = window.helper()
+    it = window.helper(heard=False)  # on Linux it stays open for as long as someone reads it
     listening(running, window)
     it.program.stdout.close()
     running.feed.page_post("@docs hello")

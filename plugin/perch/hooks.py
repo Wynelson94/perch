@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -25,7 +26,9 @@ _AUTOMATIC = re.compile(
     r"\s*(<(?!ide_|pasted_content)[a-z][\w-]*[\s>]|\[Cross-session "
     r"|Another Claude session sent a message|\[Artifact comment sent to Claude\])"
 )
-_POST = re.compile(r", (on the Perch page(, to every window)?|another Claude window):")
+_POST = re.compile(
+    r", (on the Perch page(, to every window)?|another Claude window)(, \d+ \w+ ago)?:"
+)
 _HELPER = re.compile(r'[\\/]perch"? listen$')  # as in monitors.json
 _NO_AGENTS = ("shell", "monitor", "MCP task", "cloud session")  # they ask nothing in the window
 
@@ -64,6 +67,14 @@ def _context(name: str, *texts: str | None) -> Event | None:
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
 
 
+def _other_perch() -> str:
+    """Where another program called perch is, if there is one. The plugin's folder comes last on
+    the PATH of a window's commands, so the window would run that program."""
+    found = shutil.which("perch")
+    ours = found and (Path(found).resolve().parent.parent / "perch" / "hooks.py").exists()
+    return found if found and not ours else ""
+
+
 # the window and its turns
 
 
@@ -71,8 +82,17 @@ def _begins(event: Event, pid: int, at: float) -> Event | None:
     source = event.get("source") or "startup"
     if source != "compact":  # that is the same talk
         catch.reset(pid, on=source in ("resume", "fork"))
-    client.ensure(START_LIMIT)
+    try:
+        client.ensure(START_LIMIT)
+    except client.Stuck as e:
+        return {"systemMessage": str(e)}
     got = _tell("start", pid, **_where(event), source=source)
+    other = _other_perch()
+    if other:  # so the window isn't told to run it
+        return {
+            "systemMessage": "Perch can't work in this window. Another program called perch comes "
+            f"first: {other}. Rename that one, or take it off your PATH."
+        }
     answer = _context("SessionStart", got.get("rules"))
     if answer and got.get("note"):
         answer["systemMessage"] = got["note"]
@@ -91,7 +111,8 @@ def _prompt(event: Event, pid: int, at: float) -> Event | None:
     if lines:
         catch.post_entered(pid)
         _mark(pid, "").touch()  # the next step shows that they arrived
-    return _context("UserPromptSubmit", got.get("rules"), "\n".join(lines))
+    rules = None if _other_perch() else got.get("rules")
+    return _context("UserPromptSubmit", rules, "\n".join(lines))
 
 
 def _stops(event: Event, pid: int, at: float) -> None:
@@ -179,6 +200,8 @@ def _before(event: Event, pid: int, at: float, agent: str) -> Event | None:
         questions = [str(one.get("question")) for one in given.get("questions") or []]
         _asks(pid, at, agent, "box", " / ".join(questions))
     elif tool in ("Bash", "PowerShell") and shapes.everyday(str(given.get("command")), tool):
+        if _other_perch():
+            return None
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

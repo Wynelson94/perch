@@ -27,6 +27,9 @@ def test_when_the_computer_started():
     if sys.platform == "darwin":
         said = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True)
         assert abs(int(said.stdout.split("sec = ")[1].split(",")[0]) - system.started_at()) < 60
+    if sys.platform == "linux":
+        said = Path("/proc/stat").read_text()
+        assert abs(int(said.split("btime ")[1].split()[0]) - system.started_at()) < 60
 
 
 def test_a_process_of_another_account_counts_as_alive():
@@ -137,6 +140,7 @@ def test_os_kill_is_used_in_one_place_only():
 
 def test_the_page_opens_in_its_own_window_when_a_browser_can(monkeypatch):
     started, opened = [], []
+    monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(system, "app_window_command", lambda url: ["browser", f"--app={url}"])
     monkeypatch.setattr(system.subprocess, "Popen", lambda args, **k: started.append((args, k)))
     monkeypatch.setattr(webbrowser, "open", opened.append)
@@ -146,8 +150,24 @@ def test_the_page_opens_in_its_own_window_when_a_browser_can(monkeypatch):
     assert opened == []
 
 
+@pytest.mark.parametrize("screen", [None, "DISPLAY", "WAYLAND_DISPLAY", "BROWSER"])
+def test_without_a_screen_no_browser_takes_the_terminal(monkeypatch, screen):
+    """Over ssh, Linux may only have one for text. `perch open` prints the address anyway."""
+    opened = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(system, "app_window_command", lambda url: None)
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"):
+        monkeypatch.delenv(name, raising=False)
+    if screen:
+        monkeypatch.setenv(screen, ":0")
+    system.open_page("http://127.0.0.1:1/#x")
+    assert bool(opened) == bool(screen)
+
+
 def test_the_page_opens_in_a_normal_tab_otherwise(monkeypatch):
     opened = []
+    monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(system, "app_window_command", lambda url: None)
     monkeypatch.setattr(webbrowser, "open", opened.append)
     system.open_page("http://127.0.0.1:1/#x")

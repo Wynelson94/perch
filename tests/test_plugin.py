@@ -171,7 +171,7 @@ def test_when_the_plugin_is_gone_nothing_is_blocked(tmp_path, shell):
 
 
 @pytest.mark.skipif(not POWERSHELLS, reason="needs PowerShell")
-@pytest.mark.parametrize("shell", POWERSHELLS, ids=lambda s: Path(s).stem)
+@pytest.mark.parametrize("shell", POWERSHELLS, ids=lambda s: Path(str(s)).stem)
 def test_in_powershell_the_line_ends_quietly(place, shell):
     """Windows without Git Bash runs it there. Perch doesn't work then, but nothing is blocked."""
     assert start([shell, "-NoProfile", "-NonInteractive", "-Command"], place) == (0, b"", b"")

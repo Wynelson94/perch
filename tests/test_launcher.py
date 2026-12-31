@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from perch import client, home, server, system
@@ -120,7 +121,7 @@ def test_a_command_in_a_window_without_posts_costs_nothing(perch, tmp_path, shel
 
 
 def test_a_claude_that_a_program_runs_is_left_alone(perch, tmp_path):
-    marks("posts", "catch", "tell")
+    marks("posts", "tell")
     for mode in ("catch", "moved", "hook", "listen"):
         for kind in ("sdk-cli", "sdk-py"):
             said = perch(mode, given=RM, path=tmp_path, CLAUDE_CODE_ENTRYPOINT=kind)
@@ -149,14 +150,14 @@ def test_a_step_starts_perch_only_when_it_has_to_know(perch, programs, tmp_path,
 
 @pytest.mark.parametrize("shell", SHELLS, ids=lambda s: s[0])
 def test_the_catch_when_it_is_on(perch, python, shell):
-    marks("posts", "catch")
+    marks("posts")
     assert decision(perch("catch", given=RM, shell=shell)) == "ask"
     assert perch("catch", given=LS, shell=shell) == NOTHING
 
 
 def test_a_typed_turn_goes_without_it_and_a_subagent_does_not(perch, python):
     """That one can still be busy with what a post asked for."""
-    marks("posts")
+    marks("posts", "typed")
     assert perch("catch", given=RM) == NOTHING
     assert decision(perch("catch", given={**RM, "agent_id": "a1"})) == "ask"
     said = {**RM, "tool_input": {"command": "echo '\"agent_id\"'; rm -rf src"}}
@@ -169,7 +170,7 @@ def test_a_typed_turn_goes_without_it_and_a_subagent_does_not(perch, python):
     [None, "exit 1", "exit 0", "echo rubbish", "exit 9", "exit 49", "kill -9 $$"],
 )
 def test_when_the_catch_cannot_check_it_asks(perch, programs, shell, script):
-    marks("posts", "catch")
+    marks("posts")
     if script:
         programs("python3", script)
     assert decision(perch("catch", given=LS, shell=shell)) == "ask"
@@ -177,7 +178,7 @@ def test_when_the_catch_cannot_check_it_asks(perch, programs, shell, script):
 
 @pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk"])
 def test_where_nobody_is_asked_it_says_no(perch, mode):
-    marks("posts", "catch")
+    marks("posts")
     assert decision(perch("catch", given={**LS, "permission_mode": mode})) == "deny"
     said = {**LS, "permission_mode": "default", "tool_input": {"command": f'echo "{mode}"'}}
     assert decision(perch("catch", given=said)) == "ask"
@@ -189,7 +190,7 @@ def test_options_that_every_bash_gets_change_nothing(perch, programs, option):
     """A person can export them. A launcher that ends early would get every command blocked."""
     bash = {"shell": [shutil.which("bash")], "SHELLOPTS": option}
     assert perch("catch", given=RM, **bash) == NOTHING
-    marks("posts", "catch", "turn", "tell.a1")
+    marks("posts", "turn", "tell.a1")
     programs("python3", "exit 9")
     assert decision(perch("catch", given=LS, **bash)) == "ask"
     programs("python3", "echo heard")
@@ -229,7 +230,7 @@ def test_the_answer_of_a_good_python_counts(perch, programs, code):
 def test_an_unusable_python_is_passed_over(perch, programs, script):
     programs("python3", script)
     programs("python", REAL)
-    marks("posts", "catch")
+    marks("posts")
     assert decision(perch("catch", given=RM)) == "ask"
     assert perch("catch", given=LS) == NOTHING  # it got the whole input
     code, out, err = perch("help")
@@ -248,7 +249,7 @@ def test_a_project_does_not_decide_which_python_perch_gets(perch, programs, scri
     programs("python3", REAL, programs.systems)
     programs("python3", script)
     programs("python", script)
-    marks("posts", "catch")
+    marks("posts")
     assert perch("catch", given=LS) == NOTHING
     assert decision(perch("catch", given=RM)) == "ask"
     assert perch("help")[0] == 0
@@ -381,8 +382,11 @@ def test_the_helper_takes_the_place_of_the_shell(running, programs, launcher):
         assert it.stdout.readline() == "Sam, on the Perch page: @docs hello\n".replace(
             "Sam", "The owner"
         )
-        shown = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(it.pid)], text=True,
-                               capture_output=True).stdout  # fmt: skip
+        if sys.platform == "linux":  # a small one has no ps
+            shown = Path(f"/proc/{it.pid}/cmdline").read_text().replace("\0", " ")
+        else:
+            ps = ["/bin/ps", "-o", "command=", "-p", str(it.pid)]
+            shown = subprocess.run(ps, capture_output=True, text=True).stdout
         assert "main.py listen" in shown and "/bin/sh" not in shown
     finally:
         it.kill()

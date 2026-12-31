@@ -33,7 +33,7 @@ def test_a_file_someone_is_reading_is_replaced_a_moment_later(monkeypatch):
 
 def test_a_file_someone_is_reading_is_removed_a_moment_later(monkeypatch):
     """Nor removed, and a virus scanner looks into every new one."""
-    path, refused = home.run_file(7, "catch"), []
+    path, refused = home.run_file(7, "typed"), []
     path.touch()
     real = type(path).unlink
 
@@ -60,7 +60,7 @@ def test_every_window_of_a_person_can_use_the_same_folder(monkeypatch):
         real(self, mode, **more)
 
     monkeypatch.setattr(type(home.home()), "mkdir", noted)
-    home.run_file(7, "catch")
+    home.run_file(7, "typed")
     private = 0o777 if os.name == "nt" else 0o700
     assert asked == [("perch-home", private), ("run", private)]
 
