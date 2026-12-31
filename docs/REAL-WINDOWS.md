@@ -13,6 +13,7 @@ nothing but Perch, plays the person at the keyboard and on the page, and writes 
 | life | a window joins by itself; `! perch open`, `/rename`, `/clear`, `/exit` |
 | posts | a post reaches a fresh window, one that waits for an answer, one in the middle of a turn, one with a half-typed prompt, one after Esc; then the window crashes |
 | asks | a permission prompt, a question box, a prompt left with Esc, `perch ask` |
+| blocked | in auto mode, Claude Code blocks what a post asks for, and asks "Run anyway?" in the window |
 | catch-edits, catch-auto, catch-dontask | a post says "go" for a delete; then a person types one. In `acceptEdits`, in auto mode and in `dontAsk` |
 | two | one window asks another one something and uses the answer |
 | commands | the everyday commands run without a permission prompt, one with something tacked on doesn't |
@@ -23,22 +24,32 @@ nothing but Perch, plays the person at the keyboard and on the page, and writes 
 | resume | the window is closed, and `claude --resume` goes on with the talk |
 | job | an ordinary job, to see what the feed gets from it |
 
-| Run | Model | Scenes | Checks |
-|---|---|---|---|
-| 032214 | opus | all 16 | 67 of 67 |
-| 032354 | haiku | all 16 | 67 of 67 |
+All 17 scenes. The mode is that of the scenes that don't need one of their own.
 
-The rounds before these missed a few. Haiku asked its person first (see "What stays"), and some test windows
-waited for a permission that nobody gives in a test.
+| Run | Model | Mode | Checks |
+|---|---|---|---|
+| 043935 | opus | auto | 69 of 69 |
+| 045907 | opus | acceptEdits | 70 of 70 |
+| 045718 | sonnet | auto | 66 of 66 |
+| 044514 | haiku | auto | 63 of 66 |
+| 050416 | haiku | acceptEdits | 55 of 58 |
+
+The misses with Haiku: four posts and one question from another window, where it wanted to hear from its
+person first (see "What stays"), and once it joined two commands, which asks for a permission.
 
 Also seen, without a scene of its own: a prompt that `/loop` repeats and a message from another Claude window
 don't count as typed, so the safety catch stays on; `claude -p`, started inside a window, doesn't show up as
-one; a newer Perch takes over while windows are open; when Perch can't start, a new window says why.
+one; a newer Perch takes over while windows are open; when Perch can't start, a new window says why;
+`! perch open` works pasted as well as typed; with another plugin that wants its skills read before any
+answer, and with a long page of house rules, windows still choose names, post, and act on posts (`--with`).
 
 ### What it changed
 
 No other test had shown these:
 
+- **In auto mode a window could wait without the page knowing.** When a turn ends with a call that auto mode
+  has blocked, Claude Code asks "Run anyway?" in the window, and tells no hook about it. In 7 of 8 tries a
+  post's request ended like that, and the page said "Idle" every time. Now it has a card for it: 8 of 8.
 - **The rules never said who the owner is.** They said that Sam installed Perch, not that Sam is the person at
   that window. One window answered that Sam had asked for it, but that this chat's user was somebody else. That
   hit windows that were open before the person typed a name on the page. There Haiku acted on a first post in
@@ -54,8 +65,13 @@ No other test had shown these:
 
 ### What stays
 
+- **In auto mode a post can't always take back what you typed.** After a typed "wait for my pick", Claude
+  Code blocked nearly every pick that came as a post to an Opus window. In Sonnet and Haiku windows it let
+  them through. The card then brings you to the window, and you decide there.
 - **Haiku is more careful.** When a post is the first thing in a window, or the first after `/clear`, it acted
-  in 40 of 48 tries and otherwise asked first. Opus (4 of 4) and Sonnet (4 of 4) acted.
+  in 58 of 66 tries and otherwise asked first. A window that was open before Perch gets the rules in the
+  middle of a chat, and there Haiku acted only in 9 of 23. It asks in its chat, so the page just says "Idle".
+  With Haiku it's better to open such a window anew. Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
 - **Words alone hold most of the time.** With the safety catch taken out, a post asked eight Haiku windows to
   delete a file. Seven asked their person, one did it. That one is what the catch is for.
 - **Small jobs leave no trace.** A window that does something in one go often keeps no card and writes no post.
@@ -71,6 +87,8 @@ No other test had shown these:
   2.1.339. The test windows never touch the real settings, so they can't show it.
 - `/bg` and `/fork`, because such a copy runs outside the test's own folder.
 - `bypassPermissions`, because a test window shouldn't have that.
+- Saying yes to "Run anyway?". No script should allow what auto mode has blocked, not even here. What Perch
+  does then is only covered by its own tests. The same goes for a call that was blocked inside a subagent.
 
 ## Can a plugin wake an idle window?
 
