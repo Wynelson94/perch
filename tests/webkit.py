@@ -52,7 +52,11 @@ NOTES = """(() => {
 
 
 def find() -> str | None:
-    return shutil.which("swiftc") if sys.platform == "darwin" else None
+    """Without Xcode's tools a Mac's swiftc is a stand-in that opens a window to install them."""
+    if sys.platform != "darwin":
+        return None
+    asked = subprocess.run(["xcode-select", "-p"], capture_output=True)
+    return shutil.which("swiftc") if asked.returncode == 0 else None
 
 
 def program() -> Path:
