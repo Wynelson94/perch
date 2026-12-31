@@ -32,22 +32,22 @@
       <p class="problem" role="alert"></p>
     </form>
 
-    <h2 id="needs">Needs you</h2>
+    <div class="top">
+      <h2 id="needs">Needs you</h2>
+      <button id="alerts" class="small" role="switch" aria-checked="false">Alerts</button>
+    </div>
     <div id="asks" aria-labelledby="needs" aria-live="polite" tabindex="-1"></div>
 
     <h2 id="here">Windows</h2>
     <div id="windows" aria-labelledby="here" tabindex="-1"></div>
 
-    <div id="settings">
-      <button id="alerts" role="switch" aria-checked="false">Alerts</button>
-      <p class="small dim"><span id="called"></span> <button id="rename" class="link">Change</button></p>
-    </div>
+    <p id="settings" class="small dim"><span id="called"></span> <button id="rename" class="link">Change</button></p>
   </section>
 
   <section class="feed" aria-label="Feed">
     <form id="compose">
       <div class="row">
-        <textarea id="text" rows="1" placeholder="Tell everyone, or @ one window" aria-label="Post to the windows" aria-autocomplete="list" aria-controls="names" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+        <textarea id="text" rows="1" placeholder="Tell everyone, or wake one with @" aria-label="Post to the windows" aria-autocomplete="list" aria-controls="names" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
         <button class="main">Post</button>
       </div>
       <ul id="names" role="listbox" aria-label="Windows" hidden></ul>

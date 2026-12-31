@@ -19,6 +19,7 @@ import chrome
 import pytest
 from made_up import BAKERY, SCOUT, TOTALS, TRAIL, fill
 from perch import server
+from perch.store import Refused
 
 pytestmark = pytest.mark.skipif(not chrome.find(), reason="needs Chrome on a Mac or Linux")
 
@@ -313,6 +314,23 @@ def test_a_long_job_says_when_it_was_last_heard_from(run, visit):
     assert "No update" not in page.texts("#windows > *")[0]
 
 
+def test_an_old_card_never_looks_new(run, visit):
+    """What counts is when the window last wrote on it, not when this turn began."""
+    with run.minutes_ago(200):
+        run.store.set_card(SCOUT, job="Yesterday's job", step=3, total=3)
+        run.store.set_card(BAKERY, job="Another one", step=1, total=3)
+    with run.minutes_ago(16):
+        run.store.set_state(SCOUT, "idle")
+        run.store.set_state(SCOUT, "working")
+    with run.minutes_ago(3):
+        run.store.set_state(BAKERY, "idle")
+        run.store.set_state(BAKERY, "working")
+    windows = visit().texts("#windows > *")
+    assert "No update for 3 hours" in windows[3]
+    assert "Step 1 of 3 · updated 3h" in windows[0]
+    assert "Step 2 of 5 · updated 4m" in windows[1]
+
+
 def test_a_quiet_feed_says_so(run, visit):
     for pid in (BAKERY, TRAIL, TOTALS, SCOUT):
         run.feed.end(pid)
@@ -338,7 +356,7 @@ def test_text_from_a_window_stays_text(run, visit):
     assert page.js("typeof hacked") == "undefined"
 
 
-@pytest.mark.parametrize("width", [1360, 420])
+@pytest.mark.parametrize("width", [1360, 681, 600, 420])
 def test_very_long_words_do_not_widen_the_page(run, visit, width):
     run.store.start(900_009, "long", "/work/" + "W" * 44, "long")
     run.feed.post(SCOUT, "x" * 500)
@@ -375,7 +393,26 @@ def test_a_long_question_can_be_read_to_the_end(run, visit):
 def test_piled_up_accents_stay_in_their_own_line(run, visit):
     run.feed.post(SCOUT, "Z" + "\u0300\u0316" * 120 + " algo")
     page = visit()
-    assert page.js("getComputedStyle(document.querySelector('.post p')).overflowY") == "clip"
+    for text in (".post p", ".ask p", ".window [dir]"):
+        assert page.js(f"getComputedStyle(document.querySelector('{text}')).overflowY") == "clip"
+
+
+def test_every_text_runs_in_its_own_direction(run, visit):
+    run.store.set_card(SCOUT, job="שלום עולם")
+    run.feed.asks(SCOUT, "box", "איזה צבע?")
+    run.feed.post(SCOUT, "מוכן")
+    page = visit()
+    for text in (".post p", "#asks > :last-child p", "#windows > :last-child .body [dir]"):
+        way = f"getComputedStyle(document.querySelector('{text}')).direction"
+        assert page.js(way) == "rtl", text
+    assert page.js("getComputedStyle(document.querySelector('#asks p')).direction") == "ltr"
+
+
+def test_code_in_a_post_looks_like_code(run, visit):
+    run.feed.post(SCOUT, "the `@media` rule was wrong, @trail")
+    page = visit()
+    assert page.js("document.querySelector('.post code').innerText") == "@media"
+    assert page.js("document.querySelector('.post .at').innerText") == "@trail"
 
 
 def test_text_boxes_are_easy_to_find(run, visit):
@@ -459,12 +496,31 @@ def test_a_button_in_use_survives_a_change(run, visit):
 
 
 def test_clearing_a_card_from_the_keyboard_leads_to_the_next(run, visit):
+    run.feed.asks(SCOUT, "box", "Third?")
     page = visit()
-    page.js("document.querySelector('#asks button').focus()")
+    page.js("document.querySelector('#asks > :nth-child(2) button').focus()")
     page.press("Enter")
-    page.until("document.querySelectorAll('#asks > *').length === 1")
+    page.until("document.querySelectorAll('#asks > *').length === 2")
+    assert "Third?" in page.js("document.activeElement.innerText")
+    page.press("Enter")  # held down, it must not clear one after the other
+    time.sleep(0.3)
+    assert page.js("document.querySelectorAll('#asks > *').length") == 2
+    page.press("Tab")
     label = "document.activeElement.getAttribute('aria-label')"
-    assert page.js(label) == "Clear the card from totals"
+    assert page.js(label) == "Clear the card from scout"
+
+
+def test_a_click_meant_for_a_card_that_just_went_clears_no_other(run, visit):
+    """The next one moves up, right under the pointer."""
+    run.feed.asks(SCOUT, "box", "Third?")
+    page, left = visit(), "document.querySelectorAll('#asks > *').length"
+    page.click("#asks button")
+    page.until(f"{left} === 2")
+    page.click("#asks button")
+    time.sleep(0.6)
+    assert page.js(left) == 2
+    page.click("#asks button")
+    page.until(f"{left} === 1")
 
 
 def test_ages_move_on_without_any_news(run, visit):
@@ -658,7 +714,7 @@ def test_a_post_goes_to_everyone(run, visit):
 def test_a_post_shows_who_has_not_had_it_yet(run, visit):
     run.feed.page_post("tea?")
     page = visit()
-    waiting = "Not seen yet: bakery, trail, totals, scout. It waits for their next turn."
+    waiting = "Not seen yet: bakery, trail, totals, scout. They get it when they work next."
     page.until(shows("#posts > *", waiting))
     for pid in (BAKERY, TRAIL, SCOUT):
         run.store.take(pid)
@@ -692,6 +748,18 @@ def test_a_card_says_what_to_do_about_it(run, visit):
     assert "Look in its window" in page.texts("#asks > *")[-1]
 
 
+def test_a_card_says_which_window_it_is_about(run, visit):
+    """Among many terminals a name alone doesn't help to find the right one."""
+    page = visit()
+    assert "trail-map" in page.texts("#asks > *")[0]
+    assert "Trail map app" in page.texts("#asks > *")[0]
+
+
+def test_on_half_a_laptop_screen_the_feed_is_beside_the_windows(run, visit):
+    page = visit(width=756)
+    assert page.js("document.querySelector('#text').getBoundingClientRect().top") < 100
+
+
 def test_a_window_that_gets_posts_only_when_someone_types_says_so(run, visit):
     page, hint = visit(), "Gets posts only when you type there"
     assert hint not in page.text("#windows")
@@ -703,7 +771,7 @@ def test_a_window_that_gets_posts_only_when_someone_types_says_so(run, visit):
     run.store._update(SCOUT, hooks=0, heard_at=0, state_at=0)
     run.feed._touch()
     page.until("!" + shows("#windows", hint))
-    hint = "Gets no posts until Perch hears from it"
+    hint = "Gets posts once you type something there"
     assert [hint in card for card in page.texts("#windows > *")] == [False, False, False, True]
 
 
@@ -812,6 +880,8 @@ def test_an_at_sign_offers_the_windows_names(run, visit):
     assert [t.split()[-1] for t in page.texts("#names [role=option]")] == ["trail", "totals"]
     page.press("ArrowDown")
     assert "totals" in page.text("#names [aria-selected=true]")
+    marked = "document.querySelector('#text').getAttribute('aria-activedescendant')"
+    assert "totals" in page.js(f"document.getElementById({marked}).innerText")
     page.press("Enter")
     assert value(page) == "please, @totals "
     page.type("and @tr")
@@ -827,6 +897,43 @@ def test_an_at_sign_offers_the_windows_names(run, visit):
     page.press("Enter")
     page.until(shows("#posts > *", "look here"))
     assert run.store.posts(limit=1)[0]["to"] == ["trail", "totals"]
+    page.refusals = True
+
+
+def test_the_chosen_name_can_be_seen_in_a_long_list(run, visit):
+    for n in range(8):
+        run.store.start(900_010 + n, f"tern-{n}", "/work/x", f"tern-{n}")
+    page = visit()
+    page.click("#text")
+    page.type("@")
+    page.until("document.querySelectorAll('#names [role=option]').length === 12")
+    look = "getComputedStyle(document.querySelector('#names [aria-selected=%s]')).backgroundColor"
+    chosen, others = page.js(look % "true"), page.js(look % "false")
+    assert chosen != others
+    seen = """(() => {
+      const [name, list] = ['#names [aria-selected=true]', '#names'].map((s) =>
+        document.querySelector(s).getBoundingClientRect());
+      return name.top >= list.top && name.bottom <= list.bottom;
+    })()"""
+    for _ in range(12):
+        page.press("ArrowDown")
+        assert page.js(seen), page.text("#names [aria-selected=true]")
+    middle = page.js("""(() => {
+      const box = document.querySelector('#names [aria-selected=true]').getBoundingClientRect();
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    })()""")
+    page.tell("Input.dispatchMouseEvent", type="mouseMoved", x=middle[0], y=middle[1])
+    assert page.js(look % "true") == chosen
+
+
+def test_a_long_paste_leaves_the_rest_of_the_page_in_sight(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("Traceback: something went wrong here\n" * 48)
+    page.press("Enter")
+    page.until(shows("#compose", "A post can have 500."))
+    for part in ("#compose .problem", "#query"):
+        assert page.js(f"document.querySelector('{part}').getBoundingClientRect().bottom") < 900
     page.refusals = True
 
 
@@ -856,7 +963,7 @@ def test_a_reaction_goes_on_and_off(run, visit):
 
 def test_a_new_reaction_can_be_picked(run, visit):
     page = visit()
-    page.click("#posts > :first-child [aria-label='Add a reaction']")
+    page.click("#posts > :first-child [aria-label^='Add a reaction']")
     page.click("#posts > :first-child button", "👀")
     page.until(shows("#posts > :first-child", "👀 1"))
     assert run.store.posts(limit=1)[0]["reactions"][-1] == {"emoji": "👀", "count": 1, "mine": True}
@@ -868,13 +975,48 @@ def test_a_reaction_from_the_keyboard_keeps_the_place(run, visit):
     for key in ("Enter", "Tab", "Enter"):
         page.press(key)
     page.until(shows("#posts > :nth-child(2)", "👍 1"))
-    spot = "document.querySelector('#posts > :nth-child(2) [aria-label=\"Add a reaction\"]')"
+    spot = "document.querySelector('#posts > :nth-child(2) [aria-label^=\"Add a reaction\"]')"
     assert page.js(f"document.activeElement === {spot}")
+
+
+def test_when_a_card_goes_the_cursor_is_on_the_next_one_and_can_be_seen(run, visit):
+    page = visit()
+    page.js("document.querySelector('#windows > :nth-child(2) summary').focus()")
+    page.press("Tab")
+    page.press("Tab", shift=True)
+    run.feed.end(TRAIL)
+    page.until("document.querySelectorAll('#windows > *').length === 3")
+    assert page.js("document.activeElement.matches('#windows > :nth-child(2)')")
+    assert page.js("getComputedStyle(document.activeElement).outlineStyle") == "solid"
+
+
+def test_only_one_picker_is_open_and_escape_closes_it(run, visit):
+    page = visit()
+    for n in (1, 2):
+        page.click(f"#posts > :nth-child({n}) [aria-label^='Add a reaction']")
+    is_open = "document.querySelectorAll('.pick[open]').length"
+    assert page.js(is_open) == 1
+    page.press("Escape")
+    assert page.js(is_open) == 0
+    assert page.js("document.activeElement.matches('#posts > :nth-child(2) .pick summary')")
+
+
+def test_a_reaction_on_an_old_post_shows_too(run, visit):
+    for n in range(130):
+        run.store.post(SCOUT, f"number {n}.")
+    page = visit()
+    page.click("#older")
+    page.until("document.querySelectorAll('#posts > *').length > 130")
+    old = "document.querySelector('#posts > :last-child')"
+    page.js(f"{old}.scrollIntoView({{ behavior: 'instant' }})")
+    page.click("#posts > :last-child [aria-label^='Add a reaction']")
+    page.click("#posts > :last-child .pick button", "🔥")
+    page.until(shows("#posts > :last-child", "🔥 1"))
 
 
 def test_every_offered_reaction_is_one_perch_accepts(run, visit):
     page = visit()
-    page.click("#posts > :first-child [aria-label='Add a reaction']")
+    page.click("#posts > :first-child [aria-label^='Add a reaction']")
     offered = page.texts("#posts > :first-child .pick button")
     assert len(offered) >= 6
     for emoji in offered:
@@ -886,6 +1028,24 @@ def test_a_question_can_be_cleared(run, visit):
     page.click("#asks > :first-child button", "Clear")
     page.until("document.querySelectorAll('#asks > *').length === 1")
     assert "totals" in page.text("#asks") and page.js("document.title") == "(1) Perch"
+    page.until(shows("#windows > :nth-child(2)", "Waiting on you"))  # it does, until it goes on
+    run.feed.moved(TRAIL)
+    page.until(shows("#windows > :nth-child(2)", "Working"))
+
+
+def test_a_click_that_fails_says_so_where_it_can_be_seen(run, visit, monkeypatch):
+    def refuse(feed, **given):
+        raise Refused("Not now.")
+
+    _, fields = server.PAGE["clear"]
+    with monkeypatch.context() as patch:
+        patch.setitem(server.PAGE, "clear", (refuse, fields))
+        page = visit(width=420)
+        page.click("#asks button", "Clear")
+        page.until(shows("#notice", "Not now."))
+    page.click("#asks button", "Clear")
+    page.until("!document.querySelector('#notice').innerText")
+    page.refusals = True
 
 
 def test_a_paused_chat_can_go_on(run, visit):
@@ -910,8 +1070,23 @@ def test_a_window_can_be_made_private_and_back(run, visit):
     card = page.texts("#windows > *")[3]
     assert "scout" in card and "Private" in card and "map-research" not in card
     assert run.store.window(SCOUT)["private"]
+    assert "PER TILE" not in page.text("#posts")
     page.click("#windows > :nth-child(4) [role=switch]")
     page.until(shows("#windows > :nth-child(4)", "Compare three map services"))
+    assert "PER TILE" in page.text("#posts")
+
+
+def test_older_posts_of_a_window_go_too_when_it_becomes_private(run, visit):
+    for n in range(130):
+        run.store.post(BAKERY, f"number {n}.")
+    page = visit()
+    page.click("#older")
+    page.until(shows("#posts > :last-child", "three websites and a dream"))
+    run.feed.private(SCOUT, True)
+    page.until("!" + shows("#posts", "three websites and a dream"))
+    page.click("#older")
+    page.until("document.querySelector('#older').hidden")
+    assert "Hit a snag" in page.texts("#posts > *")[-1]
 
 
 def test_a_private_windows_question_shows_only_that_it_waits(run, visit):
@@ -962,9 +1137,12 @@ def test_older_posts_come_on_request_until_there_are_none(run, visit):
     page.until(f"{count} === 150")
     run.feed.post(BAKERY, "a new one meanwhile")
     page.until(f"{count} === 151")
-    page.click("#older")
+    page.js("document.querySelector('#older').focus()")
+    page.press("Enter")
     page.until(f"{count} === 171")
     page.until("document.querySelector('#older').hidden")
+    first = "document.activeElement.matches('.post') && document.activeElement.innerText"
+    assert "number 19." in page.js(first)  # of those that came now
     posts = page.texts("#posts > *")
     numbers = [int(p.split("number ")[1].split(".")[0]) for p in posts[1:]]
     assert numbers == list(range(169, -1, -1))
@@ -1029,10 +1207,15 @@ def test_the_name_can_be_changed(run, visit):
 # Stands in for the system's alerts, which a headless browser can't show. Like a browser it keeps
 # the permission for each address.
 ALERTS = """window.shown = []; window.closed_ = 0; window.asked = 0; window.answer = 'granted';
+window.alerts = []; window.looking = false; document.hasFocus = () => looking;
+window.came = 0; window.focus = () => { came++; };
+window.patience = 100; // instead of ten seconds
+{ const wait = setTimeout;
+  window.setTimeout = (run, ms) => wait(run, ms === 10_000 ? patience : ms); }
 window.Notification = class { static permission = localStorage.allowed ?? 'default';
   static async requestPermission() { asked++;
     return Notification.permission = localStorage.allowed = answer; }
-  constructor(title, more = {}) { shown.push([title, more]); }
+  constructor(title, more = {}) { shown.push([title, more]); alerts.push(this); }
   close() { closed_++; } };"""
 
 
@@ -1040,6 +1223,7 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     page = visit(before=ALERTS)
     run.feed.asks(SCOUT, "box", "Is the secret plan ready?")
     page.until("document.querySelectorAll('#asks > *').length === 3")
+    time.sleep(0.2)
     assert page.js("shown.length + asked") == 0  # nobody asked for alerts
     page.click("#alerts")
     page.until("shown.length === 1")  # it says that they are on
@@ -1049,6 +1233,8 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     page.until("shown.length === 2")
     alert = page.js("JSON.stringify(shown[1])")
     assert "scout" in alert and "secret" not in alert and "ready" not in alert
+    page.js("alerts[1].onclick()")
+    assert page.js("came") == 1
     run.feed.post(SCOUT, "unrelated")
     page.until(shows("#posts > *", "unrelated"))
     assert page.js("shown.length") == 2 and page.js("closed_") == 0  # once for each question
@@ -1062,6 +1248,42 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     run.feed.asks(BAKERY, "plan", "Another one")
     page.until(shows("#asks", "Another one"))
     assert page.js("shown.length") == 0
+
+
+def test_no_alert_for_what_the_person_sees_anyway(run, visit):
+    """Most prompts are answered at once, by someone who sits in front of that window."""
+    page, count = visit(before=ALERTS), "document.querySelectorAll('#asks > *').length"
+    off = "getComputedStyle(document.querySelector('#alerts'), '::before').backgroundImage"
+    before = page.js(off)
+    page.click("#alerts")
+    page.until("shown.length === 1")
+    page.until(f"{off} !== {json.dumps(before)}")  # the switch looks different now
+    page.js("window.patience = 700")
+    run.feed.asks(SCOUT, "permission", "Wants to run: ls")
+    page.until(f"{count} === 3")
+    run.feed.moved(SCOUT)
+    page.until(f"{count} === 2")
+    time.sleep(0.9)
+    assert page.js("shown.length") == 1  # answered before anyone had to be called
+    page.js("window.looking = true")
+    run.feed.asks(BAKERY, "box", "Rye or wheat?")
+    page.until(f"{count} === 3")
+    time.sleep(0.9)
+    assert page.js("shown.length") == 1
+
+
+def test_two_open_pages_give_one_alert(run, visit):
+    """The browser shows one for each mark."""
+    pages = [visit(before=ALERTS) for _ in range(2)]
+    pages[0].click("#alerts")
+    pages[0].until("shown.length === 1")
+    pages[1].js("location.reload()")
+    pages[1].until("document.querySelector('#asks > *') !== null")
+    run.feed.asks(SCOUT, "box", "Which one?")
+    pages[0].until("shown.length === 2")
+    pages[1].until("shown.length === 1")
+    tags = [page.js("shown.at(-1)[1].tag") for page in pages]
+    assert tags[0] and tags[0] == tags[1]
 
 
 def test_a_window_that_stopped_raises_an_alert_too(run, visit):
@@ -1132,15 +1354,33 @@ def test_it_works_with_the_keyboard_alone(run, visit):
 def test_every_control_has_a_name(run, visit):
     page = visit()
     page.click("#windows summary", "bakery")
-    page.click("#posts [aria-label='Add a reaction']")
+    page.click("#posts [aria-label^='Add a reaction']")
     tree = page.tell("Accessibility.getFullAXTree")["nodes"]
-    controls = {"button", "textbox", "searchbox", "switch", "option", "DisclosureTriangle"}
+    controls = {"button", "textbox", "searchbox", "switch", "option"}
+    controls |= {"DisclosureTriangle", "DisclosureTriangleGrouped"}
     named = [
         (node["role"]["value"], node.get("name", {}).get("value", ""))
         for node in tree
         if not node.get("ignored") and node.get("role", {}).get("value") in controls
     ]
     assert len(named) > 15 and not [n for n in named if not n[1].strip()]
+    same = [name for kind, name in named if name.startswith(("Private", "Add a", "Clear"))]
+    assert len(same) == len(set(same)) == 1 + 7 + 2  # each says what it is for
+    read_aloud = [
+        spoken["value"]["value"]
+        for node in tree
+        for spoken in node.get("properties", [])
+        if spoken["name"] == "live"
+    ]
+    assert "polite" in read_aloud and "assertive" in read_aloud
+
+
+def test_switches_and_steps_can_be_seen_with_the_systems_own_colors(run, visit):
+    page = visit()
+    page.click("#windows summary", "bakery")
+    for thing, part in (("#alerts", "::before"), (".bar .past", None)):
+        look = f"getComputedStyle(document.querySelector('{thing}'), {json.dumps(part)})"
+        assert page.js(f"{look}.forcedColorAdjust") == "none", thing
 
 
 def test_nothing_moves_for_people_who_asked_for_that(run, visit):
