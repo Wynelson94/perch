@@ -463,6 +463,7 @@ def test_the_seventh_post_between_two_windows_is_held(pair, clock):
 def test_letting_them_continue_releases_and_starts_the_count_again(pair, clock):
     chatter(pair, clock, 7)
     pair.take(1), pair.take(2)
+    busy(pair, 1, 2)  # each reports what it got
     pair.allow_pair(asks(pair, "runaway")[0]["id"])
     assert asks(pair, "runaway") == []
     assert len(pair.take(2)) == 1
@@ -476,6 +477,7 @@ def test_letting_them_continue_releases_and_starts_the_count_again(pair, clock):
 def test_a_post_from_the_owner_releases_the_pair(pair, clock, text):
     chatter(pair, clock, 7)
     pair.take(1), pair.take(2)
+    busy(pair, 1, 2)  # each reports what it got
     pair.post(None, text)
     assert asks(pair, "runaway") == []
     assert any("ping" in line for line in pair.take(2))
@@ -492,6 +494,7 @@ def test_the_owner_joining_in_starts_the_count_again(pair, clock):
 def test_closing_one_of_a_paused_pair_frees_the_other(pair, clock, closing, staying):
     chatter(pair, clock, 8)
     pair.take(1), pair.take(2)
+    busy(pair, 1, 2)  # each reports what it got
     pair.end(closing)
     assert asks(pair, "runaway") == []
     assert len(pair.take(staying)) == 1

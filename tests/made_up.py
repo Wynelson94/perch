@@ -42,6 +42,7 @@ def fill(feed: Feed) -> None:
         for pid in windows:
             store.take(pid)
             store.arrived(pid)
+            store.set_state(pid, "working")
 
     ago(20)
     for pid, (name, emoji, folder) in WINDOWS.items():
