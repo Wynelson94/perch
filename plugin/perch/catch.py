@@ -1,6 +1,6 @@
 """The safety catch. Once post text is in a window, a call that can't be taken back needs a yes in
 that window, even if it was allowed before. It looks at the call and at a few small files, never at
-the server, and it asks when it can't tell. The README names what gets past it.
+the server, and it asks when it can't tell. SECURITY.md names what gets past it.
 """
 
 from __future__ import annotations
@@ -459,7 +459,7 @@ class _Check:
         if name in _SHELLS:
             return self.a_shell(name, args, command, cwd)
         if name in _TAKES_IN:
-            return self.takes_in(args, command, cwd)
+            return self.takes_in(args, cwd)
         if name == "ssh":
             return self.ssh(args, command)
         helps = args[-1:] in (["--help"], ["--version"]) or args == ["-h"]
@@ -641,7 +641,7 @@ class _Check:
         script = [file for sign, file in command.files if sign == "<"]
         return self.judge(script, command, cwd) if script else HANDED if command.fed else None
 
-    def takes_in(self, args: list[str], command: Command, cwd: str | None) -> str | None:
+    def takes_in(self, args: list[str], cwd: str | None) -> str | None:
         """eval, source and PowerShell's own, which run something in this same shell."""
         text = " ".join(args)
         if re.search(r"(^|\s)\$(\s|$)", text) and _FETCHES.search(self.text):

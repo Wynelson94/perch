@@ -149,6 +149,21 @@ def test_a_branch_in_a_window_leaves_it_as_it_is(store, private):
     assert bool(store.start(2, "talk-c", "/work/client", None, "fork")["private"]) == private
 
 
+def test_a_post_that_still_waits_stays_with_a_window_that_became_private(store):
+    """Somebody may have made it private because of that very post."""
+    docs = add(store, 1, "docs")
+    add(store, 9, "tests")
+    store.post(1, "@tests the first one")
+    store.post(None, "@tests the second one")
+    store.set_private(docs["id"], True)
+    assert [line.split(": ")[1] for line in store.take(9)] == ["@tests the second one"]
+    store.arrived(9)
+    store.set_state(9, "idle")
+    assert store.take(9) == []
+    store.set_private(docs["id"], False)
+    assert [line.split(": ")[1] for line in store.take(9)] == ["@tests the first one"]
+
+
 def test_a_window_at_work_stays_at_work_when_a_delivery_failed(store):
     add(store, 1, "docs")
     store.set_state(1, "working")

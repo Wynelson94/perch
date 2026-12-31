@@ -34,6 +34,8 @@ PROMPTS = ("box", "plan", "permission")
 FROM_HOOKS = (*PROMPTS, "stopped")  # cards that go when the window goes on
 WINDOW_KINDS = (*FROM_HOOKS, "ask")
 ALL_AGENTS = "*"  # the window and its subagents
+# Of the posts p, those that may be seen: the owner's, and those of windows that aren't private.
+OPENLY = "(p.win IS NULL OR p.win NOT IN (SELECT id FROM windows WHERE private))"
 SHOWN, GONE, PUT_AWAY = 0, 1, 2  # a card; the last one by hand, while its window still waits
 EVERYONE = ("all", "everyone")
 
@@ -193,7 +195,7 @@ class Store:
     def start(
         self, pid: int, session: str, cwd: str, title: str | None = None, source: str = "startup"
     ) -> dict[str, Any]:
-        """Join, or keep the card this window already has."""
+        """Join, keep the card this window already has, or get back the one its talk had."""
         title = _title(title)
         folder = words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1])
         folder = "" if find_secret(folder) else _cut(folder, 60)
@@ -458,7 +460,7 @@ class Store:
                 return []
             waiting = self._all(
                 "SELECT d.post, d.wakes, p.* FROM deliveries d JOIN posts p ON p.id = d.post"
-                " WHERE d.win = ? AND d.state = 'waiting' ORDER BY d.post",
+                f" WHERE d.win = ? AND d.state = 'waiting' AND {OPENLY} ORDER BY d.post",
                 row["id"],
             )
             if not waiting:
@@ -605,9 +607,8 @@ class Store:
         like = "%" + re.sub(r"([%_\\])", r"\\\1", words.clean(query)) + "%"
         with self._lock:
             rows = self._all(
-                "SELECT * FROM posts WHERE (text LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')"
-                " AND (win IS NULL OR win NOT IN (SELECT id FROM windows WHERE private))"
-                " AND id < ? ORDER BY id DESC LIMIT ?",
+                "SELECT * FROM posts p WHERE (text LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')"
+                f" AND {OPENLY} AND id < ? ORDER BY id DESC LIMIT ?",
                 *(like, like, before if before is not None else 2**62, max(1, min(limit, 200))),
             )
             return [self._post(row) for row in rows]
