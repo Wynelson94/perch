@@ -641,6 +641,19 @@ def test_also_when_a_post_came_in_between(helped, monkeypatch):
     assert cards(helped) == []
 
 
+def test_what_was_allowed_can_be_blocked_again(helped, monkeypatch):
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    blocked("c2")
+    step("c2")
+    assert cards(helped) == [] and window(helped)["state"] == "working"
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+
+
 def test_who_has_answered_it_can_put_the_card_away(helped):
     """Nothing is reported when somebody says no there."""
     prompt("go on")
