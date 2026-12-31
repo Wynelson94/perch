@@ -2,6 +2,7 @@
 Claude Code should do.
 
     python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku] [--mode acceptEdits]
+                                  [--with ANOTHER_PLUGIN ...]
 
 It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
 plugin from this repository and a second one that writes down every event. They have none of your
@@ -165,7 +166,10 @@ class Window:
         self.starts = self.count("SessionStart")
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
-        argv = [CLAUDE, "--plugin-dir", str(RUN / plugin), "--plugin-dir", str(RUN / "spy")]
+        argv = [CLAUDE]
+        for loaded in (RUN / plugin, RUN / "spy", *ARGS.others):
+            argv += ["--plugin-dir", str(loaded)]
+        tools = "default" if ARGS.others else tools  # they may need more
         argv += ["--settings", json.dumps({"plansDirectory": "./plans"})]
         argv += ["--setting-sources", "project", "--strict-mcp-config", "--model", ARGS.model]
         mode = mode or ARGS.mode
@@ -447,7 +451,7 @@ def asks(label: str) -> None:
         w.answer()
         check("answered, it leaves the page", on_page(lambda: not w.waits(), 10), w.waits())
         until(lambda: w.count("Stop") > 1, 30)
-        w.type("Use the Write tool to make a file b.txt with the word FIG in it")
+        w.type("Use the Write tool to make a file b.txt with the word OLIVE in it")
         until(lambda: w.count("PermissionRequest") > 1, 40)
         shown = on_page(w.waits)
         w.answer(ESC)
@@ -747,6 +751,7 @@ if __name__ == "__main__":
     parser.add_argument("--only", nargs="*", choices=SCENES)
     parser.add_argument("--model", default="haiku")
     parser.add_argument("--mode", default="acceptEdits", help="for scenes without one of their own")
+    parser.add_argument("--with", dest="others", nargs="*", default=[], type=Path, help="plugins")
     ARGS = parser.parse_args()
     FOLDER = ARGS.folder.expanduser().resolve() / "trial"
     prepare()
