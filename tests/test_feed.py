@@ -54,6 +54,16 @@ def test_after_clear_the_rules_are_given_again(feed):
     assert "@docs" in start(feed, source="clear")["rules"]
 
 
+def test_a_window_names_itself_unless_someone_did(feed):
+    own = "until it has named itself"
+    got = start(feed)
+    assert own in got["rules"] and "until it picks a name" in got["note"]
+    feed.name(ME, "crumbs", "🥐")
+    got = start(feed, source="clear")
+    assert "as @crumbs 🥐." in got["rules"] and "this window is @crumbs 🥐." in got["note"]
+    assert own not in got["rules"] and own not in start(feed, 2, "docs")["rules"]
+
+
 def test_the_person_is_told_how_to_open_the_page_only_when_it_is_closed(feed):
     assert "perch open" in start(feed)["note"]
     with feed.page():

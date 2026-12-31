@@ -1,0 +1,14 @@
+{
+  "name": "perch",
+  "description": "A page on your own computer that shows where every Claude Code window stands, and where you and the windows post to each other. It makes no connections beyond your computer.",
+  "owner": {
+    "name": "Nate Nelson"
+  },
+  "plugins": [
+    {
+      "name": "perch",
+      "source": "./plugin",
+      "description": "A page on your own computer that shows where every Claude Code window stands, and where you and the windows post to each other. It makes no connections beyond your computer."
+    }
+  ]
+}

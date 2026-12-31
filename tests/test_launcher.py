@@ -44,19 +44,21 @@ def scripts(tmp_path_factory):
 
 
 @pytest.fixture
-def programs(tmp_path, scripts):
+def programs(tmp_path, scripts, launcher):
     """The only programs there are."""
-    folder = tmp_path / "bin"
+    folder, systems = tmp_path / "bin", launcher.parents[1] / "system"
     folder.mkdir()
 
-    def add(name, script):
+    def add(name, script, folder=folder):
         (folder / name).unlink(missing_ok=True)
         (folder / name).symlink_to(scripts(script))
 
     (folder / "cat").symlink_to("/bin/cat")
     add("sleep", "exec /bin/sleep 0.1")
-    add.folder = folder
-    return add
+    add.folder, add.systems = folder, systems
+    yield add
+    for file in systems.iterdir():
+        file.unlink()
 
 
 REAL = f'exec "{sys.executable}" "$@"'
@@ -68,8 +70,8 @@ def python(programs):
 
 
 @pytest.fixture
-def perch(programs):
-    def run(*words, given="", shell=("/bin/sh",), path=None, **more):
+def perch(programs, launcher):
+    def run(*words, given="", shell=("/bin/sh",), path=None, file=launcher, **more):
         env = {
             "PATH": str(path or programs.folder),
             "HOME": os.environ["HOME"],
@@ -79,7 +81,12 @@ def perch(programs):
         }
         text = given if isinstance(given, str) else json.dumps(given, separators=(",", ":"))
         done = subprocess.run(
-            [*shell, str(LAUNCHER), *words], input=text, env=env, capture_output=True, text=True
+            [*shell, str(file), *words],
+            input=text,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
         )
         return done.returncode, done.stdout, done.stderr
 
@@ -120,9 +127,9 @@ def test_a_claude_that_a_program_runs_is_left_alone(perch, tmp_path):
             assert said == NOTHING, (mode, kind)
 
 
-def test_without_the_number_of_a_window_there_is_nothing_to_report(perch, tmp_path):
+def test_without_the_number_of_a_window_there_is_nothing_to_report(perch, python):
     for mode in ("catch", "moved", "hook"):
-        assert perch(mode, given=RM, path=tmp_path, CLAUDE_PID="") == NOTHING
+        assert perch(mode, given=RM, CLAUDE_PID="") == NOTHING
 
 
 @pytest.mark.parametrize(
@@ -216,6 +223,34 @@ def test_an_unusable_python_is_passed_over(perch, programs, script):
     assert code == 0 and "perch post" in out
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        "exit 9",  # a folder of its own with an old one
+        "echo 'version 3.11.4 is not installed' >&2; exit 1",  # a stand-in that looks for it
+        "exec /bin/sleep 60",  # one that waits for a lock
+    ],
+)
+def test_a_project_does_not_decide_which_python_perch_gets(perch, programs, script):
+    programs("python3", REAL, programs.systems)
+    programs("python3", script)
+    programs("python", script)
+    marks("posts", "catch")
+    assert perch("catch", given=LS) == NOTHING
+    assert decision(perch("catch", given=RM)) == "ask"
+    assert perch("help")[0] == 0
+
+
+def test_a_mac_without_developer_tools_is_not_told_to_install_them(perch, programs):
+    """There Apple's Python is only a stand-in that opens a window with this offer."""
+    programs("python3", "echo from Apple", programs.systems)
+    programs("python3", "echo another")
+    programs("xcode-select", "exit 2", programs.systems)
+    assert perch("help") == (0, "another\n", "")
+    programs("xcode-select", "exit 0", programs.systems)
+    assert perch("help") == (0, "from Apple\n", "")
+
+
 def test_what_an_unusable_python_says_is_not_an_answer(perch, programs):
     programs("python3", "echo Python was not found; exit 49")
     assert perch("hook", given={"hook_event_name": "UserPromptSubmit"}) == NOTHING
@@ -227,6 +262,17 @@ def test_what_a_project_sets_for_its_own_python_does_not_reach_perch(perch, pyth
     (tmp_path / "json.py").write_text("raise SystemExit('the wrong one')")
     code, out, err = perch("help", PYTHONPATH=str(tmp_path), PYTHONSAFEPATH="1")
     assert (code, err) == (0, "") and "perch post" in out
+
+
+def test_as_git_bash_on_windows(perch, programs, tmp_path):
+    """Only the way through the script. The new `py` and `python` of Windows install a Python by
+    themselves when there is none, unless they are told not to."""
+    programs("cygpath", 'echo "C:$2"')
+    note = "$*|$PYTHON_MANAGER_AUTOMATIC_INSTALL|$MSYS_NO_PATHCONV"
+    programs("py", f'echo "{note}"')
+    code, out, err = perch("post", "/x", OS="Windows_NT", USERPROFILE=str(tmp_path))
+    assert (code, err) == (0, "") and out.endswith("main.py post /x|false|1\n")
+    assert out.startswith("-3 -E -s -S -X utf8 C:")
 
 
 def test_an_old_python_says_so_itself():
@@ -241,7 +287,7 @@ def test_an_old_python_says_so_itself():
 @pytest.mark.skipif(sys.platform != "darwin", reason="about the Python that comes from Apple")
 def test_apples_python_finds_its_compiled_files(perch):
     """-E also hides from it where they are, and without them it starts four times slower."""
-    done = perch("help", shell=("/bin/sh", "-x"), path="/usr/bin:/bin")
+    done = perch("help", shell=("/bin/sh", "-x"), path="/usr/bin:/bin", file=LAUNCHER)
     assert done[0] == 0
     assert f"pycache_prefix={os.environ['HOME']}/Library/Caches/com.apple.python" in done[2]
 
@@ -256,45 +302,63 @@ def test_without_python_a_command_says_what_is_missing(perch, shell):
 
 @pytest.mark.parametrize("shell", SHELLS, ids=lambda s: s[0])
 def test_without_python_a_new_window_says_so_once(perch, shell):
-    code, out, err = perch("hook", given={"hook_event_name": "SessionStart"}, shell=shell)
-    assert (code, err) == (0, "") and "Python 3.9" in json.loads(out)["systemMessage"]
+    began = {"hook_event_name": "SessionStart", "source": "startup"}
+    for event in (began, dict(reversed(began.items()))):
+        code, out, err = perch("hook", given=event, shell=shell)
+        assert (code, err) == (0, "") and "Python 3.9" in json.loads(out)["systemMessage"]
+    for source in ("resume", "clear", "compact", "fork"):
+        assert perch("hook", given={**began, "source": source}, shell=shell) == NOTHING
     for name in ("UserPromptSubmit", "Stop"):
-        said = {"hook_event_name": name, "prompt": 'what is "SessionStart"?'}
+        said = {"hook_event_name": name, "prompt": 'is "SessionStart" a "startup"?'}
         assert perch("hook", given=said, shell=shell) == NOTHING
 
 
-def test_without_python_a_helper_stays_quietly_until_its_window_ends(programs):
-    """Claude Code starts a turn when a helper ends."""
+WINDOW = """
+import os, subprocess, sys
+env = {"PATH": sys.argv[1], **({"CLAUDE_PID": str(os.getpid())} if sys.argv[2:] else {})}
+helper = subprocess.Popen(["/bin/sh", LAUNCHER, "listen"], env=env)
+print(helper.pid, flush=True)
+helper.wait()
+print("the helper ended first", flush=True)
+"""
+
+
+@pytest.mark.parametrize("told", [["yes"], []])
+def test_without_python_a_helper_stays_quietly_until_its_window_ends(programs, launcher, told):
+    """Claude Code starts a turn when a helper ends. An older one may not say which window it is."""
+    code = WINDOW.replace("LAUNCHER", repr(str(launcher)))
     window = subprocess.Popen(
-        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE
+        [sys.executable, "-c", code, str(programs.folder), *told], stdout=subprocess.PIPE, text=True
     )
-    env = {"PATH": str(programs.folder), "CLAUDE_PID": str(window.pid)}
-    it = subprocess.Popen(
-        ["/bin/sh", str(LAUNCHER), "listen"], env=env, stdout=subprocess.PIPE, text=True
-    )
+    helper = int(window.stdout.readline())
     try:
         time.sleep(0.5)
-        assert it.poll() is None
+        assert system.alive(helper)
         window.kill()
         window.wait()
-        assert it.wait(5) == 0 and it.stdout.read() == ""
+        end = time.monotonic() + 5
+        while system.alive(helper) and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not system.alive(helper) and window.stdout.read() == ""
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(helper, 9)
+        raise
     finally:
         window.kill()
-        it.kill()
-        it.wait()
         window.wait()
 
 
 # with everything in its place
 
 
-def test_the_helper_takes_the_place_of_the_shell(running, programs):
+def test_the_helper_takes_the_place_of_the_shell(running, programs, launcher):
     """So one program for each window, and ending it ends everything."""
     programs("python3", "exit 9")
     programs("python", REAL)
     running.feed.start(ME, "talk", "/work/docs", "docs")
     env = {**os.environ, "PATH": f"{programs.folder}:/bin:/usr/bin", "CLAUDE_PID": str(ME)}
-    it = subprocess.Popen([str(LAUNCHER), "listen"], env=env, stdout=subprocess.PIPE, text=True)
+    it = subprocess.Popen([str(launcher), "listen"], env=env, stdout=subprocess.PIPE, text=True)
     try:
         running.feed.page_post("@docs hello")
         assert it.stdout.readline() == "Sam, on the Perch page: @docs hello\n".replace(

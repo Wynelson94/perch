@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import tempfile
 
 import pytest
 from live import launched
+from perch import server
 
 # Even something that outlives its test must not fall back to the real data folder.
 os.environ["PERCH_HOME"] = tempfile.mkdtemp(prefix="perch-tests-")
@@ -61,6 +63,21 @@ def ways_out(monkeypatch):
     monkeypatch.setattr(socket.socket, "sendto", never)
     yield tried
     assert tried == []
+
+
+@pytest.fixture(scope="session")
+def launcher(tmp_path_factory):
+    """bin/perch, except that a test can put a stand-in for what belongs to the system."""
+    real = server.HERE.parent
+    plugin = tmp_path_factory.mktemp("all") / "plugin"
+    shutil.copytree(real, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+    (plugin / "system").mkdir()
+    text = (real / "bin/perch").read_bytes()
+    for name in ("python3", "xcode-select"):
+        assert f"/usr/bin/{name}".encode() in text
+        text = text.replace(f"/usr/bin/{name}".encode(), str(plugin / "system" / name).encode())
+    (plugin / "bin/perch").write_bytes(text)
+    return plugin / "bin/perch"
 
 
 @pytest.fixture

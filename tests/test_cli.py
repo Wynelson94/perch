@@ -36,7 +36,9 @@ def feed(running, monkeypatch):
 
 
 @pytest.fixture
-def perch(capsys):
+def perch(capsys, monkeypatch):
+    monkeypatch.setattr(system, "open_page", lambda url: None)  # never a real browser
+
     def run(*words):
         code = cli.main(list(words))
         out, err = capsys.readouterr()
@@ -56,8 +58,9 @@ def texts(feed):
 # what windows run
 
 
-def test_every_example_in_the_house_rules_works(feed, perch):
-    examples = re.findall(r"`(perch [^`]+)`", rules.text("Sam", "docs", "🐦"))
+@pytest.mark.parametrize("named", [True, False])
+def test_every_example_in_the_house_rules_works(feed, perch, named):
+    examples = re.findall(r"`(perch [^`]+)`", rules.text("Sam", "docs", "🐦", named))
     assert len(examples) >= 7
     for _ in range(12):  # there is a post 12 to react to
         feed.page_post("hello")
@@ -78,6 +81,12 @@ def test_a_post_with_a_key_is_refused_without_repeating_it(feed, perch):
     code, out, err = perch("post", f"the token is {secret}")
     assert (code, out) == (1, "") and "GitHub" in err and secret not in err
     assert texts(feed) == []
+
+
+@pytest.mark.parametrize("words", [14_000, 400_000])
+def test_far_too_much_text_is_not_blamed_on_a_sandbox(feed, perch, words):
+    code, out, err = perch("post", "word " * words)
+    assert (code, out, err) == (1, "", "That is too much at once.\n")
 
 
 def test_a_post_whose_answer_got_lost_is_not_posted_twice(feed, perch, monkeypatch):
@@ -161,9 +170,11 @@ def test_waiting_for_an_answer(feed, perch):
     assert [ask["text"] for ask in feed.state()["asks"]] == ["Papaya or mango?"]
     assert perch("ask", "--done") == (0, "Cleared.\n", "")
     assert feed.state()["asks"] == []
-    perch("ask", "And now?")
-    perch("ask", "--done", "thanks")
-    assert feed.state()["asks"] == []
+    for words in (["--done", "thanks"], ["And now?", "--done"]):
+        perch("ask", "And now?")
+        assert perch("ask", *words)[1] == "Cleared.\n" and feed.state()["asks"] == []
+    for words in ([""], [" ", ""]):
+        assert "perch ask" in perch("ask", *words)[2] and feed.state()["asks"] == []
 
 
 def test_reading_turns_the_safety_catch_on_first(feed, perch, monkeypatch):
@@ -176,6 +187,11 @@ def test_reading_turns_the_safety_catch_on_first(feed, perch, monkeypatch):
     assert "@trail" in out and "go with papaya" in out and "lunch" in out
     out = perch("read", "papaya")[1]
     assert "go with papaya" in out and "lunch" not in out
+    assert perch("read", "mango")[1].endswith("\nNone with these words.\n")
+
+
+def test_a_feed_without_posts_says_so(feed, perch):
+    assert perch("read")[1].endswith("\nNone yet.\n")
 
 
 def test_a_post_that_cannot_be_guarded_is_not_shown(feed, perch, monkeypatch):
@@ -194,7 +210,8 @@ def test_the_other_commands(feed, perch):
     assert perch("react", "#1", "👍")[0] == 0
     assert [r["emoji"] for r in feed.state()["posts"][0]["reactions"]] == ["🎉", "👍"]
     assert perch("name", "wren", "🐧") == (0, "This window is now @wren 🐧.\n", "")
-    assert perch("name", "@heron") == (0, "This window is now @heron 🐧.\n", "")
+    assert perch("name", "crumbs 🥐") == (0, "This window is now @crumbs 🥐.\n", "")
+    assert perch("name", "@heron") == (0, "This window is now @heron 🥐.\n", "")
     assert perch("name", "blue", "wren", "🦉") == (0, "This window is now @blue-wren 🦉.\n", "")
     assert perch("name", "red", "hawk") == (0, "This window is now @red-hawk 🦉.\n", "")
     assert perch("name", "Zaunkönig") == (0, "This window is now @zaunkonig 🦉.\n", "")
@@ -219,7 +236,6 @@ def test_a_window_perch_has_not_heard_of_can_join(running, perch, monkeypatch):
 
 def test_a_command_starts_perch_when_nobody_has_yet(perch, monkeypatch):
     monkeypatch.setenv("CLAUDE_PID", str(ME))
-    monkeypatch.setattr(system, "open_page", lambda url: None)
     for command in ("join", "open"):
         with contextlib.ExitStack() as stack, monkeypatch.context() as here:
             here.setattr(system, "start_server", lambda: stack.enter_context(launched()))  # noqa: B023
@@ -281,6 +297,7 @@ def test_the_status_when_it_does_not_run(perch, monkeypatch):
     monkeypatch.setattr(system, "start_server", lambda: pytest.fail("a question starts nothing"))
     code, out, err = perch("status")
     assert (code, out) == (1, "") and "isn't running" in err
+    assert "sandbox.excludedCommands" in err  # from inside one it can't be told apart
 
 
 @pytest.mark.parametrize("words", [[], ["help"], ["--help"], ["-h"], ["post", "--help"]])
@@ -365,6 +382,16 @@ def test_a_fault_is_written_down_without_what_it_was_about(report, monkeypatch, 
     assert report(mode, b"{secret words")[:2] == (0, "")
     log = (home.home() / "hooks.log").read_text()
     assert "JSONDecodeError" in log and "secret" not in log
+
+
+def test_a_log_that_cannot_be_written_stops_nothing(feed, report):
+    run_file(ME, "posts").touch()
+    log = home.home() / "hooks.log"
+    log.unlink(missing_ok=True)
+    log.mkdir()
+    report("hook", {"hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>\nx"})
+    assert run_file(ME, "catch").exists()
+    assert report("catch", {"tool_name": "Bash", "tool_input": {"command": "ls"}})[1] == "ok\n"
 
 
 def test_no_server_is_nothing_to_write_down(report, monkeypatch):

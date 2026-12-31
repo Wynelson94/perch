@@ -120,18 +120,54 @@ def test_text_for_a_program_comes_along():
 
 
 @pytest.mark.parametrize(
+    ("text", "wanted"),
+    [
+        ("one <<'E'O\n$(two)\nEO", [["one"]]),  # quoted in part is quoted
+        ('one <<E\nit says "$(two)"\nE', [["one"], ["two"]]),
+        ("if one; then two", [["one"], ["two"]]),
+        ("one $(( (1 + 2) > 3 )); two", [["one", "$"], ["two"]]),
+        ('one "$\'a\'" "a$\'"', [["one", "$'a'", "a$'"]]),
+        ("one a>b c 2>d", [["one", "a", "c"]]),
+    ],
+)
+def test_small_print(text, wanted):
+    found = [c.words for c in commands(text, "Bash")]
+    assert [words for words in found if words[0] in ("one", "two")] == wanted
+
+
+@pytest.mark.parametrize(
     ("text", "names"),
     [
         ("a=1 b='x y'\nc=~/z; one $a", [{"a": "1", "b": "x y"}, {"c": "~/z"}]),
         ("one && a=1", [{"a": "1"}]),
         ("a=1 one", []),
-        ("a+=1; b[1]=2", []),
-        ('a=$b; c="$(d=1)"', [{"d": "1"}]),
+        (
+            "export a=1 b=2; local -r c=3; readonly d=4",
+            [{"a": "1", "b": "2"}, {"c": "3"}, {"d": "4"}],
+        ),
         ("echo 'x\na=1'", []),
+        # nobody knows
+        ("a+=1; b[1]=2; local c; export ''", [{"a": "$"}, {"b": "$"}, {"c": "$"}, {"": "$"}]),
+        ('a=$b; c="$(d=1)"; e=x$(f)', [{"a": "$b"}, {"d": "1"}, {"c": "$"}, {"e": "x$"}]),
     ],
 )
-def test_names_that_get_a_plain_value(text, names):
+def test_names_and_their_values(text, names):
     assert [c.names for c in commands(text, "Bash") if c.names] == names
+
+
+@pytest.mark.parametrize(
+    ("text", "files", "fed"),
+    [
+        ("one < a > b 2>&1 >> c", [("<", "a"), (">", "b"), (">&", "1"), (">>", "c")], True),
+        ("one 2>/dev/null &> d", [(">", "/dev/null"), (">", "d")], False),
+        ("one <<< a", [], False),
+        ("two | one", [], True),
+        ("two || one", [], False),
+    ],
+)
+def test_the_files_of_a_command(text, files, fed):
+    *_, one = commands(text, "Bash")
+    assert one.files == files and one.fed == fed
 
 
 @pytest.mark.parametrize(
@@ -187,7 +223,7 @@ def test_powershell_has_its_own_rules(text, wanted):
     assert [words for words in found if words and words[0] in known] == wanted
 
 
-@pytest.mark.parametrize("text", ["one 'a", 'one "a', "one @'\na"])
+@pytest.mark.parametrize("text", ["one 'a", 'one "a', "one @'\na", "one <# a"])
 def test_an_open_end_in_powershell(text):
     with pytest.raises(Unreadable):
         commands(text, "PowerShell")

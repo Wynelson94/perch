@@ -187,6 +187,8 @@ def test_what_a_person_types(helped, text):
         '<channel source="chat">\nhello\n</channel>',
         "Another Claude session sent a message:\nhello",
         "[Artifact comment sent to Claude] change the title",
+        '[Cross-session idle notice] "trail", which you asked to be notified about, is idle now',
+        "[Cross-session delivery notice] your message to trail is waiting for a yes there",
         "  \n<task-notification>\nx",
     ],
 )
@@ -313,6 +315,7 @@ LONG = "Check the build and say what is broken. " * 60
         (LONG[:1000] + f"… [+{len(LONG) - 1000} chars]", LONG, False),
         ("<<autonomous-loop-dynamic>>", "Go on with your work.", False),
         ("überprüfe den Bau 🏗️", "überprüfe den Bau 🏗️", False),
+        ("🎉 done? " * 111 + "… [+8 chars]", "🎉 done? " * 112, False),  # an emoji counts as two
     ],
 )
 def test_a_scheduled_prompt_was_not_typed(helped, saved, sent, typed):
@@ -579,6 +582,18 @@ def test_a_turn_that_ends_with_an_error_shows(helped, more, text):
     assert cards(helped) == [("stopped", text)] and on() and not on("turn")
     prompt("go on")
     assert cards(helped) == []
+
+
+def test_after_a_usage_limit_claude_goes_on_by_itself(helped):
+    """At the reset, with a prompt that nobody typed."""
+    run_file(ME, "posts").touch()
+    helped.ask(ME, "Papaya or mango?")
+    hooks.answer(event("StopFailure", error="rate_limit"))
+    prompt("Continue from where you left off.")
+    assert on() and cards(helped) == [("ask", "Papaya or mango?")]
+    stop()
+    prompt("thanks")
+    assert not on() and cards(helped) == []
 
 
 def test_who_interrupts_has_seen_the_questions(helped):

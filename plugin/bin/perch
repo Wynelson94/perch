@@ -3,10 +3,11 @@
 # after every step of a window, so whatever usually happens is decided before any program starts.
 
 data=${PERCH_HOME:-$HOME/.perch}
-pythons='python3 python'
+pythons='/usr/bin/python3 python3 python' # the system's own first: no project can change that one
 if [ "$OS" = Windows_NT ]; then # Git Bash
   data=${PERCH_HOME:-$USERPROFILE/.perch} # its own $HOME can be another folder
   pythons='py python python3' # the last two may only offer to install one
+  export PYTHON_MANAGER_AUTOMATIC_INSTALL=false # or the new py and python do it by themselves
   export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' # or it turns "/x" into a Windows path
 fi
 run=$data/run/$CLAUDE_PID
@@ -16,7 +17,6 @@ case $1 in
     case $CLAUDE_CODE_ENTRYPOINT in
       sdk*) exit 0 ;; # a program runs this Claude, there is no window
     esac
-    [ -n "$CLAUDE_PID" ] || [ "$1" = listen ] || exit 0
     ;;
 esac
 
@@ -95,7 +95,9 @@ case $1 in
       0) [ -z "$answer" ] || printf '%s\n' "$answer" ;;
       2) # no Python read the input yet
         case $(cat) in
-          *'"SessionStart"'*) echo '{"systemMessage": "Perch needs Python 3.9 or newer."}' ;;
+          *'"SessionStart"'*'"startup"'* | *'"startup"'*'"SessionStart"'*)
+            echo '{"systemMessage": "Perch needs Python 3.9 or newer."}'
+            ;;
         esac
         ;;
     esac
@@ -110,7 +112,7 @@ case $1 in
     done
     # When a helper ends, Claude Code starts a turn. So it stays, and does nothing.
     [ "$OS" = Windows_NT ] && exec sleep infinity
-    while kill -0 "$CLAUDE_PID" 2>/dev/null; do sleep 5; done
+    while kill -0 "${CLAUDE_PID:-$PPID}" 2>/dev/null; do sleep 5; done
     exit 0
     ;;
   *)

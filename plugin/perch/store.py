@@ -52,7 +52,8 @@ _TABLES = f"""
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE windows (
     id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL, folder TEXT NOT NULL,
-    title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL,
+    title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL, was TEXT,
+    named INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL, state_at REAL NOT NULL, heard_at REAL NOT NULL DEFAULT 0,
     running INTEGER NOT NULL DEFAULT 0,
     told INTEGER NOT NULL DEFAULT 0, hooks INTEGER NOT NULL DEFAULT 0,
@@ -145,7 +146,7 @@ class Store:
             self._run("INSERT OR REPLACE INTO meta VALUES ('owner', ?)", name)
             for row in self._open_rows():
                 if row["name"] == words.slug(name):
-                    self._set(row, name=self._free_name(row["name"], row["id"]))
+                    self._call(row, self._free_name(row["name"], row["id"]))
 
     @property
     def _owner(self) -> str:
@@ -194,12 +195,14 @@ class Store:
             if row is None and source == "resume":
                 row = self._reopen(pid, session)
             if row is None:
-                name = self._free_name(words.slug(title or "") or self._bird())
+                given = words.slug(title or "")
+                name = self._free_name(given or self._bird())
                 win = self._run(
                     "INSERT INTO windows"
-                    " (pid, session, folder, title, name, emoji, state, state_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, 'idle', ?)",
-                    *(pid, session, folder, title, name, self._free_emoji(), self.now()),
+                    " (pid, session, folder, title, name, emoji, named, state, state_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?)",
+                    *(pid, session, folder, title, name, self._free_emoji(), bool(given)),
+                    self.now(),
                 ).lastrowid
             else:
                 win = row["id"]
@@ -265,7 +268,7 @@ class Store:
         _no_secrets(name)
         wanted = words.slug(name)
         if not wanted or wanted in self._reserved():
-            raise Refused("That name can't be used. Try a short word, like a bird.")
+            raise Refused("That name can't be used. Try another short word.")
         if emoji is not None:
             emoji = _emoji(emoji)
             if emoji.startswith(OWNER_PICTURE):
@@ -278,7 +281,8 @@ class Store:
                         raise Refused(f"@{wanted} is taken.")
                     if emoji and other["emoji"] == emoji:
                         raise Refused(f"{emoji} is taken by @{other['name']}.")
-            self._set(row, name=wanted, emoji=emoji or row["emoji"])
+            self._call(row, wanted, emoji)
+            self._set(row, named=1)
             return self._public(self._row(pid) or row)
 
     def close_older(self, started: float) -> None:
@@ -649,6 +653,7 @@ class Store:
             "id": row["id"],
             "name": row["name"],
             "emoji": row["emoji"],
+            "named": bool(row["named"]),
             "state": row["state"],
             "told": bool(row["told"]),
             "hooks": bool(row["hooks"]),
@@ -671,8 +676,15 @@ class Store:
         return name
 
     def _bird(self) -> str:
-        taken = {row["name"] for row in self._open_rows()}
+        taken = {name for row in self._open_rows() for name in (row["name"], row["was"])}
         return random.choice([bird for bird in BIRDS if bird not in taken] or BIRDS)
+
+    def _call(self, row: Row, name: str, emoji: str | None = None) -> None:
+        """The window goes by this name now, and so do its posts. Others may have read the name it
+        had, so that one still finds it."""
+        emoji, was = emoji or row["emoji"], row["was"] if name == row["name"] else row["name"]
+        self._set(row, name=name, emoji=emoji, was=was)
+        self._run("UPDATE posts SET name = ?, emoji = ? WHERE win = ?", name, emoji, row["id"])
 
     def _free_emoji(self, wanted: str | None = None) -> str:
         taken = {row["emoji"] for row in self._open_rows()}
@@ -684,8 +696,9 @@ class Store:
         """A name from /rename counts when it is new, so it doesn't undo `perch name`."""
         if title and title != row["title"]:
             name = words.slug(title)
-            values = {"name": self._free_name(name, row["id"])} if name else {}
-            self._set(row, title=title, **values)
+            if name:
+                self._call(row, self._free_name(name, row["id"]))
+            self._set(row, title=title, named=bool(name or row["named"]))
 
     # closing and coming back
 
@@ -717,7 +730,8 @@ class Store:
             return None
         name, emoji = self._free_name(row["name"]), self._free_emoji(row["emoji"])
         now = {"state_at": self.now(), "heard_at": self.now()}
-        self._set(row, pid=pid, closed_at=None, told=0, name=name, emoji=emoji, **now)
+        self._set(row, pid=pid, closed_at=None, told=0, **now)
+        self._call(row, name, emoji)
         self._run(
             "UPDATE deliveries SET state = 'waiting' WHERE win = ? AND state = 'missed'", row["id"]
         )
@@ -726,22 +740,28 @@ class Store:
     # who gets a post
 
     def _targets(self, sender: Row | None, names: list[str]) -> list[Row]:
-        here = {row["name"]: row for row in self._open_rows() if not row["away"]}
+        rows = [row for row in self._open_rows() if not row["away"]]
+        here = {**{row["was"]: row for row in rows}, **{row["name"]: row for row in rows}}
         owner = {"owner", words.slug(self.owner or "owner")}
         if sender is None and (not names or set(names) & set(EVERYONE)):
-            return list(here.values())
-        targets = []
+            return rows
+        targets = {}
         for name in names:
             if name in EVERYONE:
                 only = f"Only {self.owner or 'the owner'} posts to everyone."
                 raise Refused(f"{only} Name the windows instead.")
-            if name in here and (sender is None or here[name]["id"] != sender["id"]):
-                targets.append(here[name])
-            elif name not in here and name not in owner:
-                others = [f"@{n}" for n in here if sender is None or n != sender["name"]]
+            if name in owner:
+                continue
+            row = here.get(name)
+            if row is None:
+                others = [
+                    f"@{r['name']}" for r in rows if sender is None or r["id"] != sender["id"]
+                ]
                 now = f"Here now: {', '.join(others)}." if others else "No other window is here."
                 raise Refused(f"No window here is called @{name}. {now}")
-        return targets
+            if sender is None or row["id"] != sender["id"]:
+                targets[row["id"]] = row
+        return list(targets.values())
 
     def _names_a_window(self, text: str) -> bool:
         names = words.mentions(text)

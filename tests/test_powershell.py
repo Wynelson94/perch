@@ -11,9 +11,7 @@ import subprocess
 import sys
 
 import pytest
-from perch import server
 
-BIN = server.HERE.parent / "bin"
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="needs PowerShell")
@@ -45,15 +43,14 @@ with open(os.environ["WORDS"], "w") as f: json.dump(sys.argv[1:], f)
 
 
 @pytest.fixture
-def run(programs, tmp_path):
+def run(programs, launcher, tmp_path):
     def run(text):
-        system = os.environ["PATH"] if os.name == "nt" else "/usr/bin:/bin"
-        env = {**os.environ, "PATH": os.pathsep.join([str(programs.folder), str(BIN), system])}
-        if os.name != "nt":
-            env["PATH"] = os.pathsep.join([str(programs.folder), str(BIN)])
-        env["WORDS"] = str(tmp_path / "words")
-        if os.name != "nt":  # there PowerShell takes the other launcher, which works as well
-            text = re.sub(r"^perch\b", "perch.ps1", text)
+        path = [str(programs.folder), str(launcher.parent)]
+        if os.name == "nt":
+            path.append(os.environ["PATH"])
+        else:  # there PowerShell takes the other launcher, which works as well
+            text = re.sub(r"(^|; )perch\b", r"\1perch.ps1", text)
+        env = {**os.environ, "PATH": os.pathsep.join(path), "WORDS": str(tmp_path / "words")}
         done = subprocess.run(
             [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", text],
             env=env,
@@ -109,12 +106,45 @@ def test_the_exit_code_and_the_text_come_back(run, programs, code):
     assert (got, out, err) == (code, "caf\u00e9 \U0001f389", "")
 
 
+def test_what_was_done_is_not_done_again(run, programs, tmp_path):
+    """Not even where every exit code but 0 counts as an error that stops a script."""
+    programs("python3", "raise SystemExit(1)")
+    programs("python", NOTE)
+    strict = "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true"
+    assert run(f"{strict}; perch post hello; exit $LASTEXITCODE")[0] == 1
+    assert not (tmp_path / "words").exists()
+
+
 def test_an_unusable_python_is_passed_over(run, programs, tmp_path):
     programs("py", "raise SystemExit(9)")
     programs("python3", "raise SystemExit(49)")
     programs("python", NOTE)
     assert run("perch post hello")[0] == 0
     assert arrived(tmp_path)[0] == ["post", "hello"]
+
+
+def test_a_python_that_does_not_even_start_is_passed_over(run, programs, tmp_path):
+    """Then the exit code is still that of the command before."""
+    file = programs.folder / ("python3.exe" if os.name == "nt" else "python3")
+    file.write_bytes(b"\0 not a program")
+    file.chmod(0o755)
+    before = "cmd /c exit 0" if os.name == "nt" else "/usr/bin/true"
+    programs("python", NOTE)
+    assert run(f"{before}; perch post hello; exit $LASTEXITCODE")[0] == 0
+    assert arrived(tmp_path)[0] == ["post", "hello"]
+
+
+def test_windows_does_not_install_a_python_for_it(run, programs):
+    """The new `py` and `python` do when there is none, unless they are told not to. What the
+    script changes for that, and for reading the answer, is back as it was at the end."""
+    programs("python3", "import os; print(os.environ['PYTHON_MANAGER_AUTOMATIC_INSTALL'])")
+    setting = "$env:PYTHON_MANAGER_AUTOMATIC_INSTALL"
+    encoding = "[Console]::OutputEncoding"
+    show = f'"$({setting})|$({encoding}.WebName)"'
+    start = f"{encoding} = [Text.Encoding]::GetEncoding('iso-8859-1')"
+    assert run(f"{start}; perch status; {show}")[1].split() == ["false", "|iso-8859-1"]
+    kept = run(f"{start}; {setting} = 'true'; perch status; {show}")[1]
+    assert kept.split() == ["false", "true|iso-8859-1"]
 
 
 def test_without_python_it_says_what_is_missing(run, programs):
@@ -132,6 +162,6 @@ def test_it_works_by_its_name(run, programs, tmp_path):
     assert words == ["post", "it's here", ""]
 
 
-def test_it_is_plain_ascii():
+def test_it_is_plain_ascii(launcher):
     """Windows PowerShell reads a file without a mark in the code page of the country."""
-    assert (BIN / "perch.ps1").read_bytes().isascii()
+    assert (launcher.parent / "perch.ps1").read_bytes().isascii()

@@ -20,9 +20,9 @@ TEXT_MAX = 2_000  # of what is sent; the page shows less
 
 Event = dict[str, Any]
 
-# Nobody typed a prompt that starts like this: Claude Code sends its own ones with a tag in front.
+# Nobody typed a prompt that starts like this: Claude Code sends its own ones with a mark in front.
 _AUTOMATIC = re.compile(
-    r"\s*(<(?!ide_|pasted_content)[a-z][\w-]*[\s>]"
+    r"\s*(<(?!ide_|pasted_content)[a-z][\w-]*[\s>]|\[Cross-session "
     r"|Another Claude session sent a message|\[Artifact comment sent to Claude\])"
 )
 _POST = re.compile(r", (on the Perch page(, to every window)?|another Claude window):")
@@ -105,6 +105,8 @@ def _stops(event: Event, pid: int, at: float) -> None:
 
 def _fails(event: Event, pid: int, at: float) -> None:
     catch.turn_ends(pid)
+    if event.get("error") == "rate_limit":  # Claude Code goes on by itself when that is over
+        _remember(pid, ["<<"])
     error = event.get("last_assistant_message") or event.get("error") or "unknown"
     _rests(pid, at, error=str(error)[:TEXT_MAX])
 
@@ -142,11 +144,11 @@ def _remember(pid: int, prompts: Iterable[str]) -> None:
 
 
 def _fingerprint(prompt: str) -> str:
-    """Claude Code cuts them after 1,000 characters. A name in << >> stands for a text that isn't
-    known here; then every prompt could be that one."""
+    """Claude Code cuts them after 1,000 characters, and an emoji is two of them. A name in << >>
+    stands for a text that isn't known here; then every prompt could be that one."""
     if prompt.startswith("<<"):
         return "any"
-    return hashlib.sha256(prompt.strip()[:900].encode("utf-8", "replace")).hexdigest()
+    return hashlib.sha256(prompt.strip().encode("utf-16-le", "replace")[: 2 * 900]).hexdigest()
 
 
 def _scheduled(pid: int, prompt: str) -> bool:
