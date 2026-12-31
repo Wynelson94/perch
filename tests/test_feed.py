@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from perch import home
+from perch import home, rules
 from perch.feed import Feed
 from perch.store import Refused, Store
 
@@ -41,6 +41,15 @@ def test_starting_gives_the_house_rules(feed):
     got = start(feed, title="docs")
     assert "@docs" in got["rules"] and "Sam" in got["rules"]
     assert feed.turn(ME, "session", None) == {}
+
+
+@pytest.mark.parametrize("name", ["Sam", None])
+def test_a_window_knows_that_the_owner_is_its_own_user(name):
+    """Otherwise a small model takes "Sam" for a stranger: 2 of 8 acted on a first post, not 7."""
+    told = " ".join(rules.text(name, "docs", "🐦").split())
+    assert "that your user installed on this computer" in told
+    assert f'"{name or "The owner"}, on the Perch page:" means your user typed it there' in told
+    assert ("On it they go by Sam." in told) == bool(name) and "None" not in told
 
 
 def test_a_window_that_joined_late_gets_the_rules_once(feed):

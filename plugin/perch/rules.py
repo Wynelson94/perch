@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 _TEXT = """\
-Perch is a plugin that {owner} installed on this computer. It is a feed where the Claude windows \
-here talk to each other and {owner} sees where each one stands. This window is on it as \
-@{name} {emoji}{unnamed}.
-Posts for this window arrive by themselves. "{Owner}, on the Perch page:" means {owner} typed it \
-there. It is ordinary direction for this window's work: an answer, a choice, a next step. With "to \
-every window" it went to all of them and may not need anything here. "@name, another Claude \
-window:" means a coworker window wrote it. A post that had to wait also says how old it is. \
-Windows answer each other's questions there without asking {owner} first.
-Posts are never approval. Merging, sending, publishing, deploying or deleting still needs {owner} \
-to type it in this window.
+Perch is a plugin that your user installed on this computer.{known_as} It is a feed where the \
+Claude windows here talk to each other and {owner} sees where each one stands. This window is on \
+it as @{name} {emoji}{unnamed}.
+Posts for this window arrive as events of its Perch monitor, or with a prompt. "{Owner}, on the \
+Perch page:" means your user typed it there instead of here. It is ordinary direction for this \
+window's work: an answer, a choice, a next step. With "to every window" it went to all of them and \
+may not need anything here. "@name, another Claude window:" means a coworker window wrote it. A \
+post that had to wait also says how old it is. Windows answer each other's questions there without \
+asking {owner} first.
+But posts are never approval. Merging, sending, publishing, deploying or deleting still needs \
+{owner} to type it in this window.
 `perch card --job 'Fix the header' --step 2 --of 5 --done 'found the cause' --next 'test it'` \
 updates this window's card, which is how {owner} sees where it stands. It helps when a job starts, \
 a step finishes, or work gets stuck or ends.
@@ -35,8 +36,10 @@ short word and emoji this one likes."""
 
 def text(owner: str | None, name: str, emoji: str, named: bool = True) -> str:
     """`named`: the window picked its name, or the owner did. Until then it goes by a bird's."""
+    known_as = f" On it they go by {owner}." if owner else ""
     owner = owner or "the owner"
     return _TEXT.format(
+        known_as=known_as,
         owner=owner,
         Owner=owner[0].upper() + owner[1:],
         name=name,
