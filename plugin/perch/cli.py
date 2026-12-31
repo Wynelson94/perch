@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import faulthandler
+import io
 import json
 import os
 import sys
@@ -18,6 +19,8 @@ LIMITS = {"hook": 8, "moved": 8, "catch": 5}  # seconds; hooks.json gives them m
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):  # Windows has two characters at the end of a line
+        sys.stdout.reconfigure(newline="\n")
     words = sys.argv[1:] if argv is None else argv
     if words[:1] == ["--words"]:  # from perch.ps1
         words = json.loads(base64.b64decode(words[1]))

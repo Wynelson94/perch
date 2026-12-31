@@ -55,6 +55,15 @@ def texts(feed):
     return [post["text"] for post in feed.state()["posts"]]
 
 
+def test_lines_end_the_same_way_on_every_system(monkeypatch):
+    """Python on Windows would end them with \\r\\n, and bin/perch doesn't know an "ok\\r"."""
+    raw = io.BytesIO()
+    windows = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+    monkeypatch.setattr(sys, "stdout", windows)
+    assert cli.main(["help"]) == 0
+    assert b"perch post" in raw.getvalue() and b"\r" not in raw.getvalue()
+
+
 # what windows run
 
 

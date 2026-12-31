@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from perch import __version__, catch, cli, hooks, server, words
+from test_git_bash import git_bash
 
 PLUGIN = server.HERE.parent
 REPO = PLUGIN.parent
@@ -24,10 +26,12 @@ LINE = (
     'set "\\"; exit # PowerShell stops here"; '
     'p="${CLAUDE_PLUGIN_ROOT}/bin/perch"; [ ! -x "$p" ] || exec "$p" '
 )
+# On Windows only those that come with git: the bash.exe of Windows itself starts a Linux.
+WHERE = os.path.dirname(git_bash()) if os.name == "nt" else None
 SHELLS = [
     [path, *more]
     for name, *more in (("sh",), ("dash",), ("bash",), ("ksh",), ("zsh", "--emulate", "sh"))
-    if (path := shutil.which(name))
+    if (path := shutil.which(name, path=WHERE))
 ]
 POWERSHELLS = [path for name in ("pwsh", "powershell") if (path := shutil.which(name))]
 
@@ -70,11 +74,12 @@ def test_a_window_waits_only_where_an_answer_or_the_order_matters():
     }
 
 
-def test_claude_code_waits_longer_than_perch_takes():
-    """Perch ends by itself first, so it can still say that it couldn't check a command."""
+def test_claude_code_waits_longer_than_a_slow_shell_and_perch_take():
+    """Perch ends by itself first, so it can still say that it couldn't check a command. But on
+    some computers Git Bash alone needs up to a minute to start, says Claude Code's changelog."""
     for event, _, hook in ALL:
         if not hook.get("async"):
-            assert cli.LIMITS[runs(hook)] + 5 <= hook["timeout"] <= 20, event
+            assert 60 + cli.LIMITS[runs(hook)] < hook["timeout"] <= 120, event
 
 
 CHECKED = """Bash PowerShell Monitor Artifact CodeHost RemoteTrigger ShareOnboardingGuide

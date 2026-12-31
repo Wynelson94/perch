@@ -12,12 +12,17 @@ import os
 import secrets
 import time
 from pathlib import Path
-from typing import IO
+from typing import IO, Callable
+
+# On Windows a folder is as private as the one it is in, which is the person's own. There Python
+# 3.12.4 and newer read 0o700 as "only who makes it": what is made in an administrator's window
+# would then be closed to the same person's other windows.
+ONLY_ME = 0o777 if os.name == "nt" else 0o700
 
 
 def home() -> Path:
     path = Path(os.environ.get("PERCH_HOME") or Path.home() / ".perch")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.mkdir(mode=ONLY_ME, parents=True, exist_ok=True)
     return path
 
 
@@ -28,7 +33,7 @@ def run_file(pid: int, kind: str) -> Path:
     window can have parts of the old and the new version for a while, so these names keep their
     meaning."""
     folder = home() / "run"
-    folder.mkdir(mode=0o700, exist_ok=True)
+    folder.mkdir(mode=ONLY_ME, exist_ok=True)
     return folder / f"{pid}.{kind}"
 
 
@@ -39,10 +44,20 @@ def write_private(path: Path, text: str) -> None:
         os.open(new, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w", encoding="utf-8"
     ) as f:
         f.write(text)
+    _patiently(lambda: os.replace(new, path))
+
+
+def remove(path: Path) -> None:
+    _patiently(lambda: path.unlink(missing_ok=True))
+
+
+def _patiently(change: Callable[[], None]) -> None:
+    """On Windows no file can be replaced or removed while another program looks into it, such as a
+    virus scanner."""
     for tries in range(50):
         try:
-            return os.replace(new, path)
-        except PermissionError:  # on Windows, while someone reads the old one
+            return change()
+        except PermissionError:
             if tries == 49:
                 raise
             time.sleep(0.02)

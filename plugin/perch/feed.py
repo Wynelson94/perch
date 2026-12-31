@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__, rules, system
-from .home import home
+from .home import home, remove
 from .store import ALL_AGENTS, FROM_HOOKS, PROMPTS, WINDOW_KINDS, Refused, Store
 
 HOLD = 25.0  # how long a helper's call waits for a post
@@ -406,7 +406,7 @@ class Feed:
         for file in (home() / "run").glob("*.*"):
             number = file.name.split(".")[0]
             if not (number.isdigit() and system.alive(int(number))) or _left_over(file):
-                file.unlink(missing_ok=True)
+                remove(file)
         known = {*self._helpers, *self._handed, *self._joined}
         for pid in [pid for pid in known if not system.alive(pid)]:
             self._helpers.pop(pid, None)

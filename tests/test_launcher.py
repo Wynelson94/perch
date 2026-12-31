@@ -286,6 +286,10 @@ def test_as_git_bash_on_windows(perch, programs, tmp_path):
     code, out, err = perch("post", "/x", OS="Windows_NT", USERPROFILE=str(tmp_path))
     assert (code, err) == (0, "") and out.endswith("main.py post /x|false|1\n")
     assert out.startswith("-3 -E -s -S -X utf8 C:")
+    programs("py", 'echo "$PERCH_HOME"')  # which Git Bash doesn't translate then, either
+    for given, wanted in (("/c/data", "C:/c/data"), ("D:\\data", "D:\\data")):
+        said = perch("read", OS="Windows_NT", USERPROFILE=str(tmp_path), PERCH_HOME=given)
+        assert said == (0, f"{wanted}\n", "")
 
 
 def test_an_old_python_says_so_itself():
