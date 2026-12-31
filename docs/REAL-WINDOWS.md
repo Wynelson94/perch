@@ -1,9 +1,14 @@
-# Can a plugin wake an idle Claude Code window?
+# Perch in real Claude Code windows
+
+What was tried before Perch was built, and what the design had to respect. Every new version is tried
+again with `tests/real_windows.py`.
+
+## Can a plugin wake an idle window?
 
 Yes. Use a **plugin monitor**: one small helper process per window that prints a line for each post.
 
-Tested 2026-12-30 with Claude Code 2.1.358 on macOS 26.5.2, in real windows that loaded nothing but the
-test plugin. Run it again with `python3 proof/run.py monitor --owner NAME`.
+Tested 2026-12-30 with Claude Code 2.1.358 on macOS 26.5.2, in real windows that loaded nothing but a
+small test plugin. That plugin and its script are in this repository's history, in the folder `proof`.
 
 ## The three ways
 

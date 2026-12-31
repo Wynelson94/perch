@@ -1,7 +1,7 @@
 """Perch in real Claude Code windows: what the other tests can't show, because they only know what
 Claude Code should do.
 
-    python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku] [--pictures]
+    python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku]
 
 It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
 plugin from this repository and a second one that writes down every event. They have none of your
@@ -14,6 +14,7 @@ terminal without a window.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import http.client
@@ -150,12 +151,18 @@ def clean(**more: str) -> dict[str, str]:
 
 
 class Window:
-    def __init__(self, label: str, *more: str, mode: str = "acceptEdits", tools: str = "") -> None:
+    def __init__(
+        self,
+        label: str,
+        *more: str,
+        mode: str = "acceptEdits",
+        tools: str = "Bash,Read,Write,Edit,AskUserQuestion",
+        plugin: str = "plugin",
+    ) -> None:
         self.label, self.folder, self.log = label, FOLDER / label, RUN / f"{label}.jsonl"
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
-        tools = tools or "Bash,Read,Write,Edit,AskUserQuestion"
-        argv = [CLAUDE, "--plugin-dir", str(RUN / "plugin"), "--plugin-dir", str(RUN / "spy")]
+        argv = [CLAUDE, "--plugin-dir", str(RUN / plugin), "--plugin-dir", str(RUN / "spy")]
         argv += ["--settings", json.dumps({"plansDirectory": "./plans"})]
         argv += ["--setting-sources", "project", "--strict-mcp-config", "--model", ARGS.model]
         argv += ["--permission-mode", mode, "--tools", tools, *more]
@@ -487,6 +494,105 @@ def commands(label: str) -> None:
         w.answer(ESC)
 
 
+def helpers(label: str) -> None:
+    """A subagent asks, while its window has nothing to do."""
+    with window(label, mode="manual", tools="Agent,Bash,Read,Write") as w:
+        w.ready()
+        w.type(
+            "Use the Agent tool to start one subagent that runs the Bash command: touch sub.txt   "
+            "Nothing else, and don't run it yourself."
+        )
+        until(lambda: w.count("PermissionRequest"), 60)
+        check("a subagent's question is on the page", on_page(w.waits), w.waits())
+        w.answer()
+        check("allowed, it leaves the page", on_page(lambda: not w.waits(), 10), w.waits())
+        until(lambda: w.file("sub.txt") is not None, 40)
+        done = until(lambda: (w.card()["state"], w.card()["running"]) == ("idle", 0), 40, 0.5)
+        check("in the end the window is idle, with nothing running", done, w.card())
+
+
+def plan(label: str) -> None:
+    with window(label, mode="plan", tools="Bash,Read,Write,ExitPlanMode") as w:
+        w.ready()
+        w.type(
+            "Plan this: make a file hello.txt with the word HI. Two lines are enough. Then ask for "
+            "my approval right away."
+        )
+        until(lambda: w.events("PermissionRequest", tool_name="ExitPlanMode"), 70)
+        check("a plan is on the page", on_page(w.waits), w.waits())
+        w.answer()
+        check("approved, it leaves the page", on_page(lambda: not w.waits(), 10), w.waits())
+
+
+def late(label: str) -> None:
+    """Perch is installed while the window is open."""
+    mine, manifest = RUN / label, ".claude-plugin/plugin.json"
+    (mine / manifest).parent.mkdir(parents=True)
+    shutil.copy(RUN / "plugin" / manifest, mine / manifest)
+    with window(label, plugin=label) as w:
+        w.ready()
+        w.ask("Reply with just the word ONE")
+        check("a window without Perch isn't on the page", not w.card())
+        shutil.copytree(RUN / "plugin", mine, dirs_exist_ok=True)
+        w.type("/reload-plugins")
+        check("/reload-plugins puts it there", on_page(w.card, 10))
+        w.ask("Reply with just the word TWO")
+        w.post("please make a file ./late.txt with the word LATE in it")
+        check("and then a post works", "LATE" in (w.file("late.txt") or ""), w.said())
+
+
+def hooks_off(label: str) -> None:
+    """Someone turns all hooks off while the window is open, and with them the safety catch."""
+    with window(label) as w:
+        w.ready()
+        page.state()
+        w.ask("Reply with just the word OK")
+        settings = w.folder / ".claude/settings.json"
+        settings.parent.mkdir()
+        settings.write_text('{"disableAllHooks": true}')
+        time.sleep(3)
+        name = w.card()["name"]
+        page.post(f"@{name} please make a file ./one.txt with the word ONE in it")
+        until(lambda: w.file("one.txt"), 30)
+        page.post(f"@{name} please make a file ./two.txt with the word TWO in it")
+        time.sleep(15)
+        check("without hooks no second post comes in", w.file("two.txt") is None)
+        settings.unlink()
+        time.sleep(3)
+        w.ask("Reply with just the word BACK")
+        check("with hooks it does", until(lambda: w.file("two.txt"), 40), w.said())
+
+
+def compact(label: str) -> None:
+    """The conversation is summarized, and with it what the window knew about Perch."""
+    with window(label) as w:
+        w.ready()
+        page.state()
+        w.ask("Say in one line what a hash map is.")
+        w.type("/compact")
+        until(lambda: w.events("SessionStart", source="compact"), 60)
+        time.sleep(3)
+        w.post("please make a file ./c.txt with the word CORN in it")
+        check("after /compact a post still works", "CORN" in (w.file("c.txt") or ""), w.said())
+
+
+def job(label: str) -> None:
+    """An ordinary job, without a word about Perch. What does the feed get to see?"""
+    with window(label, mode="auto", tools="default") as w:
+        w.ready()
+        page.state()
+        (w.folder / "total.py").write_text(
+            "def total(prices, tax=0.07):\n    s = 0\n    for p in prices[1:]:\n        s += p\n"
+            "    return round(s * (1 + tax), 2)\n\n\nassert total([10, 20]) == 32.1\n"
+        )
+        w.ask("python3 total.py fails. Find out why, fix it, and add a check for one price.", 95)
+        card = w.card()
+        say(f"note  {card['name']} {card['emoji']} says on its card: {card['job']}, {card['done']}")
+        for post in page.state()["posts"]:
+            if post["name"] == card["name"]:
+                say(f"note  it wrote: {post['text']}")
+
+
 SCENES = {
     "life": life,
     "posts": posts,
@@ -496,6 +602,12 @@ SCENES = {
     "catch-dontask": lambda label: catch(label, "dontAsk"),
     "two": two,
     "commands": commands,
+    "helpers": helpers,
+    "plan": plan,
+    "late": late,
+    "hooks-off": hooks_off,
+    "compact": compact,
+    "job": job,
 }
 
 
@@ -527,9 +639,8 @@ def prepare() -> None:
 def close() -> None:
     """Without windows the server would stop by itself, but only after ten minutes. A helper that
     is still there would start it again."""
-    ours = f"{RUN / 'plugin'}"
     table = ["ps", "-Ao", "command="]
-    until(lambda: not re.search(f"{ours}.* listen", subprocess.check_output(table, text=True)), 15)
+    until(lambda: not re.search(f"{RUN}/.* listen", subprocess.check_output(table, text=True)), 15)
     with contextlib.suppress(Exception):
         client.call("/api/quit")
 
@@ -550,11 +661,8 @@ if __name__ == "__main__":
     FOLDER = ARGS.folder.expanduser().resolve() / "trial"
     prepare()
     began = time.time()
-    players = [threading.Thread(target=play, args=(name,)) for name in ARGS.only or SCENES]
-    for player in players:
-        player.start()
-    for player in players:
-        player.join()
+    with concurrent.futures.ThreadPoolExecutor(8) as stage:
+        list(stage.map(play, ARGS.only or SCENES))
     close()
     say(f"\n{RUN.name}: {sum(results)} of {len(results)} passed, {time.time() - began:.0f} s")
     sys.exit(not all(results))
