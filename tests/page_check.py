@@ -140,11 +140,20 @@ def visit(browser, run):
     test that lets requests fail sets `refusals`, because the browser logs each of those."""
     pages, me = [], browser.person()
 
-    def opened(url=None, width=1360, height=900, before="", ready="#windows > *", other=None):
+    def opened(
+        url=None,
+        width=1360,
+        height=900,
+        before="",
+        ready="#windows > *",
+        other=None,
+        dark=False,
+    ):
         page = Page(other, other.person()) if other else Page(browser, me)
         page.refusals = False
         pages.append(page)
         page.size(width, height)
+        page.dark(dark)
         if before:
             page.tell("Page.addScriptToEvaluateOnNewDocument", source=before)
         page.go(url or run.link())
@@ -431,34 +440,6 @@ def test_code_in_a_post_looks_like_code(run, visit):
     assert page.js("document.querySelector('.post .at').innerText") == "@trail"
 
 
-def test_text_boxes_are_easy_to_find(run, visit):
-    """The usual minimum: their edge stands out from what is around it by 3 to 1."""
-    page = visit()
-    page.click("#settings button", "Change")
-    seen = page.js("""['#text', '#query', '#owner'].map((name) => {
-      const look = getComputedStyle(document.querySelector(name));
-      return [look.borderBottomColor, look.backgroundColor];
-    })""")
-    behind = {"#text": "rgb(255, 255, 255)", "#query": "rgb(255, 255, 255)", "#owner": ASK}
-    for (name, around), (edge, _) in zip(behind.items(), seen):
-        assert contrast(edge, around) >= 3, (name, edge, around)
-
-
-ASK = "rgb(255, 243, 209)"
-
-
-def contrast(one: str, two: str) -> float:
-    def light(color: str) -> float:
-        parts = [int(n) / 255 for n in color[4:-1].split(", ")]
-        red, green, blue = (
-            p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts
-        )
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-    dark, bright = sorted((light(one), light(two)))
-    return (bright + 0.05) / (dark + 0.05)
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -471,6 +452,128 @@ def test_other_alphabets_signs_and_joined_emoji_arrive_whole(run, visit, text):
     run.feed.post(SCOUT, text)
     page = visit()
     assert text in page.texts("#posts > *")[0]
+
+
+# how the colors work together, on a light computer and on a dark one
+
+BOTH = pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+# A color as "rgb(…)", whatever way it was written, and what is behind something on the page.
+COLORS = """const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 })
+  .getContext('2d', { willReadFrequently: true });
+const mix = (...colors) => {
+  for (const color of colors) { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); }
+  return `rgb(${[...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).join(', ')})`;
+};
+const layers = (node) =>
+  node ? [...layers(node.parentElement), getComputedStyle(node).backgroundColor] : ['#fff'];
+"""
+# every text in sight, with its color and what is behind it
+TEXTS = (
+    "(() => {"
+    + COLORS
+    + """const seen = [];
+const note = (text, node, part) => {
+  if (!text.trim() || !node.checkVisibility({ opacityProperty: true })) return;
+  const behind = layers(node);
+  seen.push([text.trim(), mix(...behind, getComputedStyle(node, part).color), mix(...behind)]);
+};
+const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+while (texts.nextNode()) note(texts.currentNode.data, texts.currentNode.parentElement);
+for (const box of document.querySelectorAll('input, textarea')) {
+  note(box.value || box.placeholder, box, box.value ? null : '::placeholder');
+}
+return seen; })()"""
+)
+# the edge of every text box and the back of every switch, with what is around them
+EDGES = (
+    "(() => {"
+    + COLORS
+    + """const around = (node) => mix(...layers(node.parentElement));
+const seen = (what) => [...document.querySelectorAll(what)].filter((n) => n.checkVisibility());
+return [
+  ...seen('#owner, #text, #query').map((box) =>
+    [box.id, mix(getComputedStyle(box).borderBottomColor), around(box)]),
+  ...seen('[role=switch]').map((one) =>
+    [one.innerText, mix(getComputedStyle(one, '::before').backgroundColor), around(one)]),
+]; })()"""
+)
+
+
+@BOTH
+def test_every_text_is_easy_to_read(run, visit, dark):
+    """The usual minimum is 4.5 to 1. And on a dark computer it is light on dark, everywhere."""
+    with run.minutes_ago(17):
+        run.store.set_state(SCOUT, "idle")
+        run.store.set_state(SCOUT, "working")
+        run.store.set_card(SCOUT, job="Read everything")
+    page = visit(dark=dark)
+    page.click("#settings button", "Change")
+    page.click("#windows summary", "bakery")
+    page.click("#posts [aria-pressed=false]")
+    page.until("document.querySelector('#posts [aria-pressed=true]') !== null")
+    page.click("#text")
+    page.type("@nobody hello")
+    page.press("Enter")
+    page.until(shows("#compose", "No window here is called @nobody."))
+    seen = page.js(TEXTS)
+    page.js("document.querySelector('#text').select()")
+    page.type("@")
+    page.until("document.querySelector('#names [aria-selected=true]') !== null")
+    seen += page.js(TEXTS)
+    run.stop()
+    page.until(shows("#notice", GONE))
+    seen += [text for text in page.js(TEXTS) if text[0] == GONE]
+    page.refusals = True
+    words = " ".join(text for text, *_ in seen)
+    for part in ("No update for", "goes live", "@nobody.", "Search posts", "Save", "totals", GONE):
+        assert part in words, part
+    hard = {text: ratio for text, *two in seen if (ratio := contrast(*two)) < 4.5}
+    assert not hard
+    if dark:
+        assert not {text for text, color, behind in seen if light(color) < light(behind)}
+
+
+@BOTH
+def test_text_boxes_and_switches_are_easy_to_find(run, visit, dark):
+    """The usual minimum: their edge stands out from what is around it by 3 to 1."""
+    page = visit(dark=dark)
+    page.click("#settings button", "Change")
+    page.click("#windows summary", "bakery")
+    page.click("#windows [data-does=alone]")
+    page.until("document.querySelector('#windows [aria-checked=true]') !== null")
+    found = page.js(EDGES)
+    names = ["owner", "text", "query", "Alerts", "Works alone", "Private"]
+    assert [name for name, *_ in found] == names
+    assert not {name: ratio for name, *two in found if (ratio := contrast(*two)) < 3}
+
+
+DRAWN = "(document.body.style.color = 'Canvas', getComputedStyle(document.body).color)"
+
+
+def test_what_the_browser_draws_is_dark_too(run, visit):
+    """Its scroll bars, for example."""
+    assert light(visit(dark=True).js(DRAWN)) < 0.05
+
+
+def test_a_new_tab_is_dark_before_the_colors_arrive(run, visit):
+    """Or it flashes white."""
+    page = visit(dark=True)
+    page.tell("Network.setBlockedURLs", urls=["*/style.css"])
+    page.refusals = True
+    page.tell("Page.reload")
+    page.until("getComputedStyle(document.body).margin === '8px'")  # the browser's own
+    assert light(page.js(DRAWN)) < 0.05
+
+
+def light(color: str) -> float:
+    parts = [int(n) / 255 for n in color[4:-1].split(", ")]
+    red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast(one: str, two: str) -> float:
+    dark, bright = sorted((light(one), light(two)))
+    return (bright + 0.05) / (dark + 0.05)
 
 
 # staying current
@@ -1466,7 +1569,10 @@ def test_nothing_moves_for_people_who_asked_for_that(run, visit):
     page.until(f"{shows('#posts > *', 'hop')} && {moving}", 2)
     page.tell(
         "Emulation.setEmulatedMedia",
-        features=[{"name": "prefers-reduced-motion", "value": "reduce"}],
+        features=[
+            {"name": "prefers-reduced-motion", "value": "reduce"},
+            {"name": "prefers-color-scheme", "value": "light"},
+        ],
     )
     page.until(f"!{moving}")
     page.js("window.moved = 0; setInterval(() => { moved += document.getAnimations().length }, 5)")
@@ -1478,6 +1584,7 @@ def test_nothing_moves_for_people_who_asked_for_that(run, visit):
 
 @pytest.mark.skipif("PERCH_SHOTS" not in os.environ, reason="set PERCH_SHOTS to a folder")
 @pytest.mark.parametrize(("width", "height"), [(1360, 900), (420, 900)])
-def test_take_pictures(run, visit, width, height):
-    page = visit(width=width, height=height)
-    page.shot(f"{os.environ['PERCH_SHOTS']}/page-{width}.png")
+@BOTH
+def test_take_pictures(run, visit, width, height, dark):
+    page = visit(width=width, height=height, dark=dark)
+    page.shot(f"{os.environ['PERCH_SHOTS']}/page-{width}{'-dark' if dark else ''}.png")

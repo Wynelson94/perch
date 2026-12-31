@@ -34,6 +34,8 @@ final class Pages {
             view.load(URLRequest(url: URL(string: order["url"] as! String)!))
         case "size":
             window.setContentSize(size(order))
+        case "look":
+            window.appearance = look(order)
         case "mouse":
             click(at: NSPoint(x: order["x"] as! Int, y: order["y"] as! Int), in: view, window)
         case "key":
@@ -67,6 +69,11 @@ final class Pages {
         NSSize(width: order["width"] as! Int, height: order["height"] as! Int)
     }
 
+    /// Without this the pages would look like the Mac they run on: dark on one, light on the next.
+    private func look(_ order: [String: Any]) -> NSAppearance? {
+        NSAppearance(named: order["dark"] as! Bool ? .darkAqua : .aqua)
+    }
+
     private func open(_ page: Int, _ order: [String: Any]) {
         let setup = WKWebViewConfiguration()
         let person = order["person"] as! String
@@ -84,6 +91,7 @@ final class Pages {
         let place = NSRect(origin: .zero, size: size(order))
         let window = Unseen(contentRect: place, styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = look(order)
         window.contentView = WKWebView(frame: place, configuration: setup)
         window.makeFirstResponder(window.contentView)
         windows[page] = window

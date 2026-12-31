@@ -239,6 +239,20 @@ def test_what_has_to_be_a_program_is_one_for_git_too():
     assert subprocess.run(listed, capture_output=True, check=True).stdout.startswith(b"100755 ")
 
 
+def test_every_color_of_the_page_has_a_dark_one():
+    """The checks in a browser see only what they open. This sees every color there is."""
+    css = (PLUGIN / "perch/web/style.css").read_text(encoding="utf-8")
+    color = r"#[0-9a-f]{3,8}\b|\brgb\("
+    light, dark = (
+        set(re.findall(rf"(--[\w-]+): (?:{color})", block))
+        for block in re.findall(r":root \{(.*?)\}", css, re.DOTALL)
+    )
+    assert light == dark and len(light) > 10
+    rest = re.sub(r":root \{.*?\}", "", css, flags=re.DOTALL)
+    rest = re.sub(r"^\.\w+ \{ --c: .*\}$", "", rest, flags=re.MULTILINE)  # the circles, mixed anew
+    assert set(re.findall(color, rest)) == {"#fff"}  # on --fill, on --notice, in a circle
+
+
 def test_no_file_has_windows_line_ends():
     """Git Bash can't read a script that has them, so .gitattributes keeps them out."""
     for file in PLUGIN.rglob("*"):
