@@ -19,7 +19,7 @@ Everything is in `~/.perch`:
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
 | `run/` | Small marks for open windows, such as "the safety catch is on", and fingerprints of scheduled prompts. |
 
-A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title or the first line, and when a turn stops with an error it's the error. What a window asks while it's private is kept without the text.
+A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
 
 It's plain text, not encrypted, and only your account can read it. The environment variable `PERCH_HOME` can put it somewhere else. On Windows, pick a folder that only you can read, because Perch doesn't lock it for you there. To throw it all away, close your Claude windows and the page, and delete the folder.
 
