@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from .home import run_file
-from .shell import Command, Place, Unreadable, commands
+from .shell import Command, Unreadable, commands
 
-# What the call does. The window reads: "..., and this deletes files."
-DELETES = "deletes files"
+# What the call does. The window reads: "..., and this deletes something."
+DELETES = "deletes something"
 THROWS_AWAY = "can throw away work in git"
 PUSHES = "pushes to a git server"
 PUBLISHES = "publishes or deploys something"
@@ -91,11 +93,16 @@ def answer(event: dict[str, Any]) -> dict[str, Any] | None:
 
 # what needs a yes
 
-_LOOKS = set("get list search read find fetch view show describe check count query tabs".split())
+# Words that only look, for connectors and for programs that work somewhere else.
+_LOOKS = set(
+    """get list ls search find read fetch view show status info describe inspect check count query
+    diff cat head stat du tail top log tabs explain wait version help whoami login logout auth
+    completion validate lint""".split()
+)
 _ACTS = set(
     """send delete merge remove create update post publish share invite upload execute apply deploy
     push add edit reply comment submit forward trash archive transition approve cancel pay buy order
-    book transfer""".split()
+    book transfer save schedule respond pause restore reset write insert run""".split()
 )
 
 
@@ -108,82 +115,149 @@ def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -
     if tool.startswith("mcp__"):
         said = re.findall("[A-Z]?[a-z]+|[A-Z]+", tool.split("__", 2)[-1])
         said = [word.lower() for word in said]
-        return CONNECTOR if said and said[0] not in _LOOKS and _ACTS & set(said) else None
+        if _ACTS & set(said) and said[0] not in _LOOKS:
+            return CONNECTOR
+        return DATABASE if _SQL.search(str(given.get("sql"))) else None
     if tool in ("Artifact", "CodeHost", "RemoteTrigger", "ShareOnboardingGuide"):
         return None if given.get("action") in ("list", "get") else PUBLISHES
+    if tool == "ExitWorktree" and given.get("discard_changes"):
+        return THROWS_AWAY
     return None
 
 
 TEMPORARY = ("/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders")
 _GENERATED = set(
-    """node_modules dist build coverage htmlcov __pycache__ .next .nuxt .turbo .cache .parcel-cache
-    .pytest_cache .mypy_cache .ruff_cache .tox""".split()
+    """node_modules dist build out target coverage htmlcov __pycache__ .venv venv .next .nuxt
+    .output .svelte-kit .turbo .cache .parcel-cache .pytest_cache .mypy_cache .ruff_cache .tox
+    .coverage .nyc_output .gradle .terraform DerivedData .DS_Store playwright-report
+    test-results""".split()
 )
 _DELETE = set(
     """rm rmdir unlink shred srm trash del erase rd ri remove-item clear-content clc
-    clear-recyclebin""".split()
+    clear-recyclebin rimraf""".split()
 )
 # These run the program that comes after them, or a script with a name that can say what it does.
 _RUN_ANOTHER = set(
     """sudo doas env command builtin exec nohup time nice ionice timeout gtimeout caffeinate xargs
-    gxargs parallel stdbuf setsid watch arch noglob nocorrect unbuffer npx bunx uvx pipx npm pnpm
-    yarn bun uv poetry pdm hatch flit rye cargo bundle python node deno ruby perl""".split()
+    gxargs parallel stdbuf setsid watch arch noglob nocorrect unbuffer xcrun wsl tmux npx bunx uv
+    uvx pipx npm pnpm yarn bun cross-env dotenv concurrently nodemon python node ruby perl php
+    start-process saps start""".split()
 )
-_BETWEEN = re.compile(r"run|exec|dlx|x|run-script|tool|\w+=.*|[\d.]+[smhd]?")
+_BETWEEN = re.compile(
+    r"run|exec|dlx|x|run-script|tool|\w+=.*|[\d.]+[smhd]?|send-keys|new-(session|window)", re.S
+)
+_CODE = ("python", "node", "ruby", "perl", "php")
 _FOR_EACH = set("-exec -execdir -ok -okdir -x -X --exec --exec-batch".split())  # find and fd
 _MOVE = {"cd", "pushd", "popd", "set-location", "sl"}
+_TAKES_IN = {"eval", "iex", "invoke-expression", "source", "."}
 _SHELLS = set("sh bash zsh dash ksh ash fish pwsh powershell cmd".split())
-_MAKE = set("make gmake just task rake gradle gradlew mvn mvnw nx turbo".split())
-_SEND = set("scp sftp ftp mail mailx sendmail mutt msmtp send-mailmessage".split())
-_DATABASES = set("psql mysql mariadb sqlite duckdb mongo mongosh redis-cli sqlcmd".split())
+_SEND = set("scp sftp ftp ssh-copy-id mail mailx sendmail mutt msmtp send-mailmessage".split())
+_DATABASES = set(
+    "psql mysql mariadb sqlite duckdb mongo mongosh sqlcmd clickhouse-client snowsql cqlsh".split()
+)
 _WEB = set("invoke-restmethod irm invoke-webrequest iwr".split())
-
-# Programs whose own words are orders. Only the first few words count, and no options.
-_ORDERS = (
-    (
-        """netlify firebase fly flyctl wrangler supabase sls serverless sst heroku railway aws az
-        gcloud cdk eb amplify eas""",
+_CONTAINERS = ("docker", "podman", "docker-compose", "podman-compose")
+_PACKAGES = set("brew apt apt-get dnf yum pacman pip conda choco scoop winget".split())
+_ALWAYS = {
+    **dict.fromkeys(("dropdb", "pg_restore", "mongorestore"), DATABASE),
+    **dict.fromkeys(
+        "gh-pages surge ngrok cloudflared localtunnel altool ansible-playbook dist-tag".split(),
         PUBLISHES,
-        "deploy redeploy publish release",
     ),
-    ("docker podman gem twine", PUBLISHES, "push upload"),
-    ("docker podman", DELETES, "rm rmi prune"),
-    ("brew apt apt-get dnf yum pacman pip conda", DELETES, "uninstall remove purge autoremove"),
-    ("supabase", CHANGES, "push up reset delete set unset"),
-    ("terraform tofu pulumi cdk", CHANGES, "apply destroy import taint up rm mv delete"),
-    ("kubectl oc", CHANGES, "apply delete create replace patch scale restart undo drain edit set"),
-    ("helm", CHANGES, "install upgrade uninstall delete push rollback"),
-    ("netlify firebase fly flyctl wrangler", CHANGES, "delete destroy set unset put execute scale"),
-    ("heroku railway eb amplify", CHANGES, "push up down destroy delete remove rollback set reset"),
-    (
-        "aws gcloud az gsutil",
-        CHANGES,
-        """cp mv rm rb mb sync rsync put delete create update terminate send publish invoke start
-        stop reboot modify attach detach remove add set import restore reset""",
-    ),
-)
+}
 
-_PUBLISHING = re.compile(r"(^|[-:.])(deploy|(un)?publish|release)")
-_METHOD = re.compile(r"(::|\.)Delete\w*\s*\(", re.I)  # in PowerShell, of a file or a folder
-_SQL = re.compile(r"\b(drop|delete|truncate|update|alter|flushall|flushdb)\b", re.I)
-_LOCAL = re.compile(
-    r"((https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?|:\d+)([/?#]|$)", re.I
+# Programs that work somewhere else, and more words with which they only look or stay here. The
+# first word that is known decides; without one it asks.
+_ELSEWHERE = {
+    program: (what, set(looks.split()))
+    for programs, what, looks in (
+        ("vercel", PUBLISHES, "dev build pull link logs"),
+        ("fastlane", PUBLISHES, "lanes env init action scan test tests build gym snapshot"),
+        (
+            "redis-cli",
+            DATABASE,
+            """mget keys scan ping ttl pttl type hget hgetall hkeys hlen lrange llen smembers scard
+            zrange zcard dbsize exists monitor""",
+        ),
+        ("aws", CHANGES, "configure assume filter scan presign lookup simulate estimate decode"),
+        ("az", CHANGES, "account bicep download exists configure"),
+        ("gcloud", CHANGES, "config components topic init"),
+        ("bq gsutil eksctl sentry-cli doppler cdk sst", CHANGES, "hash utils setup synth doctor"),
+        (
+            "kubectl oc",
+            CHANGES,
+            """logs config api-resources api-versions cluster-info port-forward proxy kustomize
+            events project projects""",
+        ),
+        ("helm", CHANGES, "template env dependency package repo pull create verify history"),
+        (
+            "terraform tofu terragrunt pulumi",
+            CHANGES,
+            "plan preview init fmt output graph providers console pull select config about logs",
+        ),
+        ("heroku", CHANGES, "apps ps config logs releases addons domains certs pipelines local"),
+        ("fly flyctl railway doctl eb amplify", CHANGES, "logs releases proxy link pull health"),
+        ("netlify wrangler shopify eas", CHANGES, "dev build:list logs link types watch init pull"),
+        ("sls serverless", CHANGES, "print package offline logs"),
+        ("firebase", CHANGES, "serve use target init emulators:start emulators:exec"),
+        ("supabase", CHANGES, "start stop init link gen services new serve dump pull"),
+        ("gh glab", CHANGES, "checks checkout clone watch download browse config alias logs trace"),
+        ("stripe vault", CHANGES, "listen samples trigger retrieve logs print lookup"),
+        ("rclone", CHANGES, "lsd lsl lsf lsjson size listremotes about tree config"),
+    )
+    for program in programs.split()
+}
+_DEPTH = {"gcloud": 5, "az": 4, "doctl": 3, "wrangler": 3}  # words before the one that decides: 2
+_WITH_A_DASH = ("aws", "az", "gcloud")  # they say describe-instances; for others it's a name
+_VERBS = set("get list describe show check print search".split())
+# The other words that change something. After one of these an argument can't look like looking.
+_ACTS_THERE = (_ACTS - {"run"}) | set(
+    """rm mv put set unset destroy terminate restart reboot stop start rollback patch replace undo
+    import taint install upgrade uninstall down up rename enable disable invoke promote ssh
+    scp""".split()
 )
-_REMOTE = re.compile(r"rsync://|[^/\\]{2,}:")
+# Any other program sends something out when it is told to with one of these.
+_OUT = set("deploy redeploy publish unpublish release promote push upload submit gh-deploy".split())
+_OUT_TOO = {"--push", "--deploy", "--upload"}  # as in docker build --push
+_MAKE = set("make gmake just task rake gradle gradlew mvn mvnw nx turbo".split())
+# But not these: such a word is a file, a text or a test for them. The first ones only look.
+_READERS = set(
+    """cat bat less more head tail grep egrep fgrep rg ls ll tree stat file wc sort uniq cut tr diff
+    cmp comm echo printf test [ [[ true false : which type man cd pwd jq awk sleep date df du free
+    uptime ps top uname whoami hostname id who netstat ss lsof journalctl dmesg printenv basename
+    dirname realpath seq for in case""".split()
+)
+_TOOLS = _READERS | set(
+    """ag eza mkdir touch cp mv ln chmod chown open code vim vi nvim nano emacs yq sed zip unzip tar
+    gzip set unset function return select trap read kill pytest jest vitest mocha playwright cypress
+    rspec phpunit eslint prettier biome ruff black mypy tsc shellcheck pdb""".split()
+)
+_LOCAL_TASK = re.compile(r"(test|lint|check|verify)([-:_]|$)|build([-:_]release)?$")
+
+_PUBLISHING = re.compile(  # in the name of a script or a task
+    r"(^|[-:._])(deploy|(un)?publish|release|promote|push|upload|submit)"
+    r"(?![a-z]|ToMavenLocal|[-:_.](notes|check|test|json|md))"
+)
+_FRAMEWORK = re.compile(
+    r"\b(db|database|schema|ecto|migrat\w*)[ .:_-](drop|reset|push|wipe|fresh|refresh|rollback|undo"
+    r"|revert|down|deploy|flush)\b|\bmanage\.py flush|\balembic downgrade|\bflyway clean"
+)
+_TRY_OUT = re.compile(r"--?dry-?run(=(?!none|false).*)?|--local")
+_FETCHES = re.compile(r"\b(curl|wget|irm|iwr|invoke-webrequest|invoke-restmethod)\b", re.I)
+_METHOD = re.compile(r"(::|\.)Delete\w*\s*\(", re.I)  # in PowerShell, of a file or a folder
+_SQL = re.compile(  # also dropDatabase and deleteMany, but not updated_at
+    r"(?i:\b(drop|delete|truncate|update|alter|insert|grant|revoke))(?![a-z_])"
+)
+_LOCAL = re.compile(
+    r"((https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:(\d+|\$\w+|\$\{\w+\}))?|:\d+)"
+    r"([/?#]|$)",
+    re.I,
+)
+_REMOTE = re.compile(r"\w+://|[^/\\]{2,}:")
 _CURL_WITH_A_WORD = "AbcCDeEhHKmoPQrtuUwxyYz"
 _CURL_WITH_A_WORD_LONG = set(
     """header output max-time connect-timeout user user-agent cookie cookie-jar retry retry-delay
-    write-out cacert cert key proxy referer range resolve config""".split()
-)
-# Any of these in a command that can't be read, and it asks.
-_RISKY = re.compile(
-    r"\b({})\b".format(
-        "|".join(
-            {*_DELETE, *_SEND, *_ACTS, *" ".join(verbs for _, _, verbs in _ORDERS).split()}
-            | set("clean reset restore checkout drop truncate curl wget ssh vercel".split())
-        )
-    ),
-    re.I,
+    write-out cacert cert key proxy referer range resolve config oauth2-bearer""".split()
 )
 
 
@@ -195,15 +269,12 @@ class _Check:
         self.names: dict[str, str] = {}  # what they surely stand for right now
         self.values: dict[str, list[str]] = {}  # and everything they are ever set to
         self.functions: set[str] = set()
+        self.read = 0
         self.temporary = {
             name: os.environ[name]
             for name in ("TMPDIR", "TEMP", "TMP")
-            if os.environ.get(name) and not self.given(name)
+            if os.environ.get(name) and not re.search(rf"\b{name}\s*=", text)
         }
-
-    def given(self, name: str) -> int:
-        """How often it stands there without a $, as in NAME=, `read NAME` or `for NAME in`."""
-        return len(re.findall(rf"(?<![$\w{{:]){name}\b|\$env:{name}\s*=", self.text))
 
     def script(self, text: str, shell: str, cwd: str | None) -> str | None:
         """The first reason in a script. One inside another begins without names: the outer shell
@@ -215,60 +286,44 @@ class _Check:
             method = shell == "PowerShell" and _METHOD.search(text)
             return what or (DELETES if method else None)
         except Unreadable:
-            return UNREADABLE if _RISKY.search(text) else None
+            return UNREADABLE if _risky(text) else None
         finally:
             self.names, self.shell = outer
 
     def each(self, found: list[Command], cwd: str | None, outermost: bool) -> str | None:
+        starts = [_program(command.words[0]) if command.words else "" for command in found]
+        moves = [i for i, c in enumerate(found) if starts[i] in _MOVE or _MOVE & {*c.words[1:]}]
+        takes_in = bool(_TAKES_IN & {*starts})  # that can change the folder and the names, too
+        if moves or takes_in:
+            apart = any(command.then == "&" for command in found)  # then maybe not in this shell
+            cwd = None if moves != [0] or takes_in or apart else self.folder(found[0], cwd)
         for command in found:
             for name, value in command.names.items():
                 self.values.setdefault(name, []).append(value)
-            if command.then in ("(", "{") and command.words:
-                self.functions.add(command.words[-1])
-        moves = [command for command in found if self.moves(command)]
-        lost = (
-            any(command.piped or not command.certain for command in moves)
-            or any(_MOVE & set(command.words[1:]) for command in found)
-            or bool(moves and any(command.then == "&" for command in found))  # maybe not here
-        )
-        folders: dict[Place, str | None] = {(): None if lost else cwd}
-        hoped: set[Place] = set()  # where it isn't certain that a cd happened
-        for command in found:
-            place = outer = command.place
-            while outer not in folders:
-                outer = outer[:-1]
-            folders[place] = folders[outer]
-            if command.names:
-                happens = command.certain and command.before in ("", ";", "\n") and not place
-                if outermost and happens and command.then in ("", ";", "\n", "&&"):
-                    only = {n: v for n, v in command.names.items() if self.given(n) == 1}
-                    self.names.update(only)
-            else:
-                what = self.judge(command.words, command, folders[place])
-                if what:
-                    return what
-            if command.words and _program(command.words[0]) in ("eval", "iex", "source", "."):
-                folders[place], self.names = None, {}  # it may change both
-            elif self.moves(command):
-                folders[place] = None if lost else self.folder(command, folders[place])
-                if command.before == "&&" or not os.path.isdir(folders[place] or "/"):
-                    hoped.add(place)
-            if place in hoped and command.then != "&&":  # what follows runs in any case
-                hoped.discard(place)
-                folders[place] = None
+            if command.words[2:3] == ["in"]:  # for NAME in ...
+                self.values.setdefault(command.words[1], []).extend(command.words[3:])
+            if command.words[:1] == ["function"] or (command.then == "(" and self.shell == "Bash"):
+                self.functions.update(command.words[-1:])
+        given = Counter(name for command in found for name in _given(command))
+        for i, command in enumerate(found):
+            what = self.judge(command.words, command, cwd) if command.words else None
+            if what:
+                return what
+            happens = command.certain and command.before in ("", ";", "\n") and not command.place
+            if outermost and happens and command.then in ("", ";", "\n", "&&") and not takes_in:
+                made = i > 0 and starts[i - 1] == "mktemp" and bool(found[i - 1].place)
+                for name, value in command.names.items():
+                    value = "/tmp/made" if made and value == "$" else self.filled(value)
+                    if given[name] == 1 and not re.search(r"\s", value):  # bash cuts it there
+                        self.names[name] = value
         return None
 
-    def moves(self, command: Command) -> bool:
-        apart = command.then in ("|", "|&")  # in a shell of its own
-        return not apart and bool(command.words) and _program(command.words[0]) in _MOVE
-
     def folder(self, command: Command, cwd: str | None) -> str | None:
-        """Where a cd leads, or None when that can't be told."""
-        target = self.filled((*command.words, "~")[1])
-        if re.search(r"[$*?\[{]|^[-+]", target) or command.before == "||":
-            return None
+        """Where a cd leads, if it surely does."""
+        target = self.filled(command.words[1]) if len(command.words) == 2 else "$"
         path = os.path.normpath(os.path.join(cwd or "", os.path.expanduser(target)))
-        return path if os.path.isabs(path) else None
+        surely = command.certain and not command.place and command.then not in ("|", "|&")
+        return path if surely and os.path.isabs(path) and os.path.isdir(path) else None
 
     def filled(self, word: str) -> str:
         """With the name at its beginning filled in, if it is known."""
@@ -277,6 +332,9 @@ class _Check:
         return word if name is None or known is None else known + word[name.end() :]
 
     def judge(self, words: list[str], command: Command, cwd: str | None) -> str | None:
+        self.read += len(words)
+        if self.read > 200_000:  # a long line can be read in too many ways
+            raise Unreadable
         variable = re.fullmatch(r"\$\{?(\w+)\}?", words[0])
         for value in self.values.get(variable[1], []) if variable else []:
             program = [*value.split(), *words[1:]]
@@ -284,67 +342,121 @@ class _Check:
             if what:
                 return what
         name, args = _program(words[0]), words[1:]
-        if name in _DELETE:
-            return None if args[:1] == ["--help"] else self.deletes(args, cwd)
-        if name in _RUN_ANOTHER:
-            return self.another(name, args, command, cwd)
         if name in _SHELLS:
             return self.a_shell(name, args, command, cwd)
-        if name in ("eval", "iex", "invoke-expression"):
-            text = " ".join(args)
-            return self.script(text, self.shell, cwd) if args or name == "eval" else HANDED
+        if name in _TAKES_IN:
+            return self.takes_in(args, command, cwd)
         if name == "ssh":
-            tries = [" ".join(args[i:]) for i in range(len(args))]
-            found = (self.script(text, "Bash", None) for text in [*tries, command.stdin or ""])
-            return next(filter(None, found), None)
+            return self.ssh(args, command)
+        if args[-1:] in (["--help"], ["--version"]) or args == ["-h"]:
+            return None
+        if name in _DELETE:
+            return self.deletes(args, cwd)
+        if name in _RUN_ANOTHER:
+            return self.another(name, args, command, cwd)
         if name in ("find", "fd", "fdfind"):
             return self.find(args, command, cwd)
         if name == "rsync":
             return self.rsync(args, cwd)
+        if name == "robocopy" and {"/mir", "/purge", "/mov", "/move"} & {*map(str.lower, args)}:
+            return DELETES
         if name == "git":
             return self.git(args, cwd)
-        if name == "gh":
-            return _gh(args)
-        if name == "vercel":
-            harmless = set("ls list inspect logs whoami dev build pull link login help".split())
-            looks = _plain(args)[:1] and _plain(args)[0] in harmless
-            return None if looks or {"--help", "--version"} & set(args) else PUBLISHES
-        if name in ("curl", "wget") and self.shell == "PowerShell" and _web("iwr", args):
-            return SENDS  # there these can be other names for Invoke-WebRequest
+        if name in _ELSEWHERE:
+            return self.elsewhere(name, args, command, cwd)
+        if name in ("curl", "wget") and _web("iwr", args):
+            return SENDS  # in PowerShell these can be other names for Invoke-WebRequest
         if name == "curl":
             return _curl(args)
         if name in ("wget", "http", "https", "xh", *_WEB):
             return _web(name, args)
         if name in _SEND:
-            return SENDS
+            return None if name == "scp" and _comes_here(args) else SENDS
         if name in _DATABASES:
-            return DATABASE if _SQL.search(" ".join([*args, command.stdin or ""])) else None
+            text = re.sub("'[^']*'", "", " ".join([*args, command.stdin or ""]))
+            unseen = command.fed or any(word.startswith(("-f", "--file")) for word in args)
+            return DATABASE if unseen or _SQL.search(text) else None
         if name == "osascript":
             text = " ".join([*args, command.stdin or ""])
             sends = re.search(r"\b(send|keystroke|click)\b", text, re.I)
             deletes = re.search(r"\b(delete|empty|remove|shell script)\b", text, re.I)
             return SENDS if sends else DELETES if deletes else None
-        if name in _MAKE and any(_PUBLISHING.search(word) for word in args):
-            return PUBLISHES
         if name in self.functions and args:  # as in run() { "$@"; }
             return self.judge(args, command, cwd)
-        orders = None if "--help" in args else _orders(name, args)
-        return orders or (PUBLISHES if _PUBLISHING.search(name) else None)
+        return self.any_other(name, args, command, cwd)
+
+    def any_other(
+        self, name: str, args: list[str], command: Command, cwd: str | None
+    ) -> str | None:
+        """A program without rules of its own. Its name and its words can still say it."""
+        if name in _TOOLS or _LOCAL_TASK.match(name):
+            return None
+        if name in _ALWAYS:
+            return _ALWAYS[name]
+        path, options = _path(args), {*args}
+        said = {word.split(":")[-1] for word in (*_plain(args)[:1], *path[:2])}
+        volumes = "down" in said and options & {"-v", "--volumes"}
+        if name in _CONTAINERS and (volumes or said & {"rm", "rmi", "prune"}):
+            return DELETES
+        if name in _PACKAGES and said & {"uninstall", "remove", "purge", "autoremove"}:
+            return DELETES
+        if _OUT_TOO & options:
+            return PUBLISHES
+        if _FRAMEWORK.search(" ".join([name, *path[:3]])):
+            return DATABASE
+        tries_out = any(map(_TRY_OUT.fullmatch, args))
+        if _PUBLISHING.search(name):  # npm keeps that option for itself when it runs a script
+            honest = name in ("publish", "semantic-release")
+            return None if tries_out and honest else PUBLISHES
+        if name in _MAKE and any(map(_PUBLISHING.search, _plain(args))):
+            return PUBLISHES
+        if path and _LOCAL_TASK.match(path[0]):  # as in cargo test deploy
+            return None
+        what = self.inside(args, command, cwd)
+        if what or tries_out:
+            return what
+        deletes = any(re.match("(delete|destroy)(-|$)", word) for word in said)
+        return PUBLISHES if _OUT & said else DELETES if deletes else None
+
+    def inside(self, args: list[str], command: Command, cwd: str | None) -> str | None:
+        """`docker exec web rm x`, `op run -- npm run deploy`: which of the words is the program
+        can't be told, so each one that may be is tried."""
+        starts = [i for i, word in enumerate(args) if word in ("--", "run", "exec")]
+        if not starts:
+            return None
+        rest = args[(args.index("--") if "--" in args else starts[0]) + 1 :]
+        for before, i in zip(["", *rest], range(len(rest))):
+            option = rest[i][:1] == "-" or (before[:1] == "-" and "=" not in before)
+            what = None if option else self.judge(rest[i:], command, cwd)
+            if what:
+                return what
+        return None
 
     def another(self, name: str, args: list[str], command: Command, cwd: str | None) -> str | None:
         """`sudo -u me rm x` runs rm. Which words belong to sudo itself can't be told from here, so
         every word that may be the program is tried."""
         if name == "command" and args[:1] in (["-v"], ["-V"]):
             return None
+        if name in _CODE:
+            if args[:1] and args[0] in ("-c", "-e", "-p", "-r", "--eval", "--print", "--check"):
+                return None  # code in another language, or no more than a look at it
+            if command.before in ("|", "|&") and not _plain(args):
+                return HANDED
+        if args[:1] == ["rm"] and name in ("npm", "pnpm", "yarn", "bun"):
+            return None  # a package, which can be installed again
         after_option = False
         for i, word in enumerate(args):
             if word.startswith("-"):
                 after_option = True
-                continue
-            what = self.judge(args[i:], command, cwd)
-            if what or not (after_option or _BETWEEN.fullmatch(word)):
-                return what
-            after_option = False
+            elif re.search(r"\s", word):  # a whole command
+                what = self.script(word, "Bash", cwd)
+                if what:
+                    return what
+            elif not _BETWEEN.fullmatch(word):
+                what = self.judge(args[i:], command, cwd)
+                if what or not after_option or args[i - 1] == "-m":  # as in python -m
+                    return what
+                after_option = False
         return None
 
     def a_shell(self, name: str, args: list[str], command: Command, cwd: str | None) -> str | None:
@@ -359,31 +471,106 @@ class _Check:
                 return HANDED
             elif windows and option in ("/c", "//c", "/k", "//k", "-c", "-command"):
                 return self.script(" ".join(following), inner, cwd)
-            elif not windows and re.fullmatch("-[a-z]*c", option):
-                return self.script("".join(following[:1]), inner, cwd)
+            elif re.fullmatch("-[a-z]*c", option):
+                name = "".join(following[:1])
+                made = re.fullmatch(r"\$\{?(\w*)\}?", name)  # by a $(command), or who knows where
+                unknown = made and made[1] not in self.values
+                return HANDED if unknown else self.script(name, inner, cwd)
+            elif windows and re.match("-(ex|ep|w|v|o|if|inp|conf|set|cus)", option):
+                value = True
+            elif re.fullmatch("//?[a-z](:.*)?", option):  # one of cmd's own
+                continue
+            elif option == "-n":  # it only checks how the script is written
+                return None
+            elif word == "$":  # as in bash <(curl ...)
+                return HANDED
             elif option == "-s":  # what follows is for the script, which comes from outside
                 break
-            elif re.fullmatch("[-+][a-z]*o", option):  # as in -o pipefail
+            elif re.fullmatch("[-+][a-z]*o|--(rc|init-)file", option):  # as in -o pipefail
                 value = True
             elif option[:1] not in "-+":  # a script; its name can say what it does
-                return PUBLISHES if _PUBLISHING.search(_program(word)) else None
+                return self.judge(args[i:], command, cwd)
         if command.stdin is not None:
             return self.script(command.stdin, inner, cwd)
-        return HANDED if command.piped else None
+        script = [file for sign, file in command.files if sign == "<"]
+        return self.judge(script, command, cwd) if script else HANDED if command.fed else None
+
+    def takes_in(self, args: list[str], command: Command, cwd: str | None) -> str | None:
+        """eval, source and PowerShell's own, which run something in this same shell."""
+        text = " ".join(args)
+        if re.search(r"(^|\s)\$(\s|$)", text) and _FETCHES.search(self.text):
+            return HANDED  # as in source <(curl ...)
+        if not args:
+            return HANDED  # as in irm ... | iex
+        return self.script(text, self.shell, cwd)
+
+    # somewhere else
+
+    def elsewhere(
+        self, name: str, args: list[str], command: Command, cwd: str | None
+    ) -> str | None:
+        what, own = _ELSEWHERE[name]
+        if not args:
+            return what if name == "vercel" else None
+        if any(map(_TRY_OUT.fullmatch, args)):
+            return None
+        if "--" in args[:-1]:  # kubectl exec, doppler run
+            words = args[args.index("--") + 1 :]
+            there = CHANGES if name in ("kubectl", "oc") and not _only_looks(words) else None
+            return self.judge(words, command, cwd) or there
+        if {"cp", "copy", "sync", "rsync"} & {*_plain(args)} and _comes_here(args):
+            same = {"--delete", "-d"} & {*args} or (name == "rclone" and "sync" in args)
+            return self.deletes(_path(args)[-1:], cwd) if same else None
+        path = _path(args) or [word[2:] for word in args if word[:2] == "--"]
+        if path[:1] == ["api"]:
+            return _api(args, command.stdin, self.text)
+        for word in path[: _DEPTH.get(name, 2)]:
+            last = word.split(":")[-1]  # as in config:set
+            verb = last.split("-")[0]
+            if {word, last} & (_LOOKS | own) or (name in _WITH_A_DASH and verb in _VERBS | own):
+                changes = word == "query" and _SQL.search(" ".join(args))
+                return DATABASE if changes else None
+            if verb in _ACTS_THERE:
+                break
+        return PUBLISHES if (_OUT - {"push", "release"}) & {*path[:2]} else what
+
+    def ssh(self, args: list[str], command: Command) -> str | None:
+        """On another computer only what just looks goes without a yes."""
+        host = False
+        while args and (args[0][:1] == "-" or not host):
+            host = host or args[0][:1] != "-"
+            args = args[2 if re.fullmatch("-[bcDEeFIiJLlmOopQRSWw]", args[0]) else 1 :]
+        if command.fed:
+            return SENDS
+        text = " ".join(args) or command.stdin or ""
+        what = self.script(text, "Bash", None)
+        looks = all(_only_looks(one.words, one.files) for one in commands(text, "Bash"))
+        return what or (None if looks else CHANGES)
 
     # files
 
     def deletes(self, args: list[str], cwd: str | None) -> str | None:
-        targets = _plain(args)
+        if self.shell == "PowerShell":  # its options have values, and those of cmd begin with /
+            valued = re.compile("-(erroraction|ea|warningaction|exclude|include|filter)", re.I)
+            pairs = zip(["", *args], args)
+            args = [w for before, w in pairs if not valued.fullmatch(before)]
+            args = [w for w in args if not re.fullmatch("/[a-z](:.*)?", w, re.I)]
+        targets = [target for word in _plain(args) for target in _each_of(word)]
         return None if targets and all(self.throwaway(t, cwd) for t in targets) else DELETES
 
     def throwaway(self, path: str, cwd: str | None) -> bool:
         """Something temporary or generated, once names, links and `..` are followed."""
         path = os.path.expanduser(self.filled(path))
-        if re.search(r"[$`{]", path):  # wherever it is, this is what it's called
-            return re.split(r"[/\\]", path.rstrip("/\\"))[-1] in _GENERATED
-        cut = re.search(r"[^/\\]*[*?\[].*", path)  # from the part with the first wildcard on
-        fixed, wild = (path[: cut.start()], re.split(r"[/\\]", cut[0])) if cut else (path, [])
+        if self.shell == "PowerShell":
+            path = path.replace("\\", "/")
+            if path.lower().startswith("env:"):  # a name, not a file
+                return True
+        if path[:1] in ("$", "`", "{"):  # wherever it is, this is what it's called
+            return _generated(re.split(r"[/\\]", path.rstrip("/\\"))[-1])
+        unknown = re.search(r"[*?\[{$`]", path)
+        cut = re.split(r"[/\\]", path[: unknown.start()])[-1] if unknown else ""
+        start = unknown.start() - len(cut) if unknown else len(path)
+        fixed, wild = path[:start], re.split(r"[/\\]", path[start:])
         if ".." in wild:
             return False
         if cwd is None and not os.path.isabs(fixed):
@@ -392,45 +579,58 @@ class _Check:
             full, scratch = os.path.realpath(os.path.join(cwd or "", fixed)), _real(self.scratch)
             roots = {scratch, *map(_real, (*TEMPORARY, os.environ.get("TMPDIR") or ""))} - {""}
             if full in roots:  # not all of it, but the window's own folder may go
-                return full == scratch or bool(wild and wild[0].strip("*?"))
+                called = re.sub(r"\$(\w+|\{\w*\})?|[*?]", "", wild[0])
+                return full == scratch or bool(called)
             if any(full.startswith(root + os.sep) for root in roots):
                 return True
             parts = os.path.relpath(full, _real(cwd or "/unknown")).split(os.sep)
         if ".." in parts:  # outside the project only the thing itself counts
             parts = parts[-1:]
-        return bool(_GENERATED & {*parts, *wild})
+        return any(map(_generated, (*parts, *wild)))
 
     def find(self, args: list[str], command: Command, cwd: str | None) -> str | None:
         first = next((i for i, word in enumerate(args) if word[:1] in ("-", "(", "!")), len(args))
         roots = args[:first] or ["."]
+        names = [args[i + 1] for i, word in enumerate(args[:-1]) if word in ("-name", "-iname")]
+        if len(names) == 1 and not {"-o", "-or", "!", "-not"} & {*args}:
+            roots = [f"{root}/{names[0]}" for root in roots]
         if "-delete" in args:
             return self.deletes(roots, cwd)
         for i, word in enumerate(args):
             if word in _FOR_EACH:
                 for root in roots:
-                    inner = [part.replace("{}", f"{root}/x") for part in args[i + 1 :]]
+                    inner = [part.replace("{}", root) for part in args[i + 1 :]]
                     ends = [j for j, part in enumerate(inner) if part in (";", "+")]
-                    what = self.judge(inner[: ends[0]] if ends else inner, command, cwd)
+                    inner = inner[: ends[0]] if ends else inner
+                    what = self.judge(inner, command, cwd) if inner else None
                     if what:
                         return what
         return None
 
     def rsync(self, args: list[str], cwd: str | None) -> str | None:
-        plain = _plain(args)
-        if any(_REMOTE.match(word) for word in plain):
+        if any(re.fullmatch("--dry-run|-[a-zA-Z]*n[a-zA-Z]*", word) for word in args):
+            return None
+        valued = "-[a-zA-Z]*[efBMT]|--(rsh|(ex|in)clude.*|filter|port|ch.*|.*-(from|dir|file|dest))"
+        pairs = zip(["", *args], args)
+        places = [w for before, w in pairs if w[:1] != "-" and not re.fullmatch(valued, before)]
+        target = places[-1:]
+        if any(map(_REMOTE.match, target)):
             return SENDS
         if any(word.startswith("--remove-source") for word in args):
             return DELETES
         deletes = any(word.startswith("--del") for word in args)
-        return self.deletes(plain[-1:], cwd) if deletes else None
+        return self.deletes(target, cwd) if deletes else None
 
     # git
 
     def git(self, args: list[str], cwd: str | None) -> str | None:
         takes_a_word = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
         while args and args[0].startswith("-"):
+            if args[0] == "-C":
+                path = os.path.join(cwd or "", *args[1:2])
+                cwd = path if os.path.isabs(path) else None
             args = args[2 if args[0] in takes_a_word else 1 :]
-        if not args or args[1:2] == ["--help"]:
+        if not args:
             return None
         verb, options, plain = args[0], set(args[1:]), _plain(args[1:])
         letters = {ch for word in options if re.fullmatch("-[a-zA-Z]+", word) for ch in word}
@@ -441,33 +641,38 @@ class _Check:
             return None if dry else PUSHES
         if verb == "send-email":
             return SENDS
+        if verb == "submodule" and order == ["foreach"]:
+            return self.script(" ".join(plain[1:]), "Bash", None)
         if verb == "checkout":
-            new = letters & {"b", "B", "t"} or options & {"--orphan", "--track"}
-            path = os.path.join(cwd or "", plain[0]) if plain else ""
+            new = letters & {"b", "t"} or options & {"--orphan", "--track"}
+            path = os.path.join(cwd, *order) if cwd else ""
+            a_file = os.path.exists(path) if path else "." in os.path.basename("".join(order))
             files = args[-1] != "--" and "--" in options or "." in plain or len(plain) > 1
-            lost = force or (not new and (files or os.path.exists(path)))
+            lost = force or "B" in letters or (not new and bool(files or (order and a_file)))
         elif verb == "restore":
             staged = "S" in letters or "--staged" in options
             lost = not staged or "W" in letters or "--worktree" in options
-        elif verb == "branch":
-            deletes = "d" in letters or "--delete" in options
-            lost = "D" in letters or (deletes and force)
         else:
             hard = any(
                 len(o) > 2 and ("--hard".startswith(o) or "--merge".startswith(o)) for o in options
             )
             lost = {
+                "branch": "D" in letters or force,
                 "clean": not dry,
-                "rm": not dry and "--cached" not in options,
+                "rm": force and not dry,  # without it git keeps a file that was changed
                 "reset": hard,
-                "switch": force or "--discard-changes" in options,
+                "switch": force or "C" in letters or "--discard-changes" in options,
                 "stash": order in (["drop"], ["clear"]),
                 "tag": "d" in letters or "--delete" in options,
                 "worktree": order == ["remove"] and force,
+                "reflog": order in (["expire"], ["delete"]),
+                "gc": any(word.startswith("--prune=") for word in options),
+                "prune": not dry,
+                "update-ref": "d" in letters,
                 "filter-branch": True,
                 "filter-repo": True,
             }.get(verb, False)
-        return THROWS_AWAY if lost else None
+        return THROWS_AWAY if lost and not (cwd and self.throwaway(cwd, cwd)) else None
 
 
 def _program(word: str) -> str:
@@ -482,35 +687,71 @@ def _plain(args: list[str]) -> list[str]:
     return [word for word in args if not word.startswith("-")]
 
 
+def _path(args: list[str]) -> list[str]:
+    """Without the options, and without what may be the value of one."""
+    pairs = zip(["", *args], args)
+    return [w for before, w in pairs if w[:1] != "-" and (before[:1] != "-" or "=" in before)]
+
+
+def _each_of(word: str) -> list[str]:
+    """`{a,b}/dist` stands for two."""
+    one = re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", word)
+    return [f"{one[1]}{part}{one[3]}" for part in one[2].split(",")] if one else [word]
+
+
 def _real(path: str) -> str:
     return os.path.realpath(path) if path else ""
 
 
-def _orders(name: str, args: list[str]) -> str | None:
-    said = {part for word in _plain(args)[:4] for part in re.split("[:-]", word)}
-    if name in ("docker", "podman") and "down" in said and {"-v", "--volumes"} & set(args):
-        return DELETES
-    for programs, what, verbs in _ORDERS:
-        if name in programs.split() and said & set(verbs.split()):
-            return what
-    return None
+def _generated(name: str) -> bool:
+    return name in _GENERATED or name.endswith((".pyc", ".egg-info", ".tsbuildinfo"))
 
 
-def _gh(args: list[str]) -> str | None:
-    while args[:1] in (["-R"], ["--repo"]):
-        args = args[2:]
-    plain, text = _plain(args), " ".join(args)
-    if not plain or "--help" in args:
-        return None
-    if plain[0] != "api":
-        looks = """view list status diff checks checkout clone watch download browse search get help
-        version"""
-        return None if set(looks.split()) & set(plain[:2]) else CHANGES
+def _given(command: Command) -> Iterator[str]:
+    """The names it sets or may set, as `read NAME` does."""
+    yield from command.names
+    for word in command.words:
+        name = re.fullmatch(r"(\w+)(\[.*|\+?=.*)?", word, re.S)
+        if name:
+            yield name[1]
+
+
+def _risky(text: str) -> bool:
+    """For a command that can't be read: whether any word in it could be a reason."""
+    words = {*re.findall(r"[\w-]+", text.lower())}
+    others = "clean reset restore checkout drop truncate curl wget ssh vercel".split()
+    return bool(words & (_DELETE | _SEND | _ACTS_THERE | _OUT | {*others}))
+
+
+def _comes_here(args: list[str]) -> bool:
+    """Whether it copies something from elsewhere to this computer."""
+    last = [*_path(args)[-1:], *_plain(args)[-1:]]  # the option before it may have a value or not
+    return any(map(_REMOTE.match, _plain(args))) and not any(map(_REMOTE.match, last))
+
+
+def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool:
+    if any(">" in sign and not re.fullmatch(r"/dev/null|\d|-", file) for sign, file in files):
+        return False
+    words = words[1:] if words[:1] == ["sudo"] else words
+    if not words:
+        return True
+    name = _program(words[0])
+    if name in _SHELLS and "-c" in words[:-1]:
+        inner = commands(words[words.index("-c") + 1], "Bash")
+        return all(_only_looks(one.words, one.files) for one in inner)
+    looks = (_LOOKS | {"logs", "ps", "images"}) & {*words[1:3]}
+    return name in _READERS or (name not in _TOOLS and bool(looks))
+
+
+def _api(args: list[str], stdin: str | None, whole: str) -> str | None:
+    """`gh api` and `glab api`, which can do anything there."""
+    text = " ".join(args)
     method = re.search(r"(?:^| )(?:-X|--method)[ =]?(\w+)", text)
     if method:
         return None if method[1].upper() == "GET" else CHANGES
-    if "graphql" in plain:
-        return CHANGES if re.search(r"\bmutation\b", text) else None
+    if "graphql" in args:
+        unseen = stdin is None and re.search("=@|--input", text)
+        return CHANGES if unseen or re.search(r"\bmutation\b", whole) else None
     return CHANGES if re.search(r"(?:^| )(-[fF]|--(raw-)?field|--input)", text) else None
 
 
@@ -538,8 +779,6 @@ def _curl(args: list[str]) -> str | None:
         elif re.match("data|json|form|upload-file", name):
             value(given)
             data = True
-        elif name == "url":
-            places.append(value(given))
         elif name in ("get", "head"):
             reads = True
         elif name in _CURL_WITH_A_WORD_LONG:
@@ -553,11 +792,11 @@ def _web(name: str, args: list[str]) -> str | None:
     if name in _WEB:
         given = re.search(r"(?:^| )-Method[ :]+(\w+)", text, re.I)
         data = bool(re.search(r"(?:^| )-(Body|InFile|Form)\b", text, re.I))
-        places = [word for word in plain if "/" in word or "$" in word] or plain
+        places = [word for word in plain if "/" in word] or plain
         return _sends(given[1] if given else "", data, places[:1])
     if name == "wget":
         given = re.search(r"--method[ =](\w+)", text)
-        return _sends(given[1] if given else "", "--post-" in text or "--body-" in text, plain)
+        return _sends(given[1] if given else "", "--post-" in text, plain)
     methods = ("get", "head", "options", "post", "put", "patch", "delete")
     method = plain.pop(0) if plain and plain[0].lower() in methods else ""
     data = any(re.match(r"[^=:@/]+(:?=(?!=)|@)", word) for word in plain[1:])

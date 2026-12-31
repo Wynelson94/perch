@@ -5,12 +5,11 @@ from __future__ import annotations
 
 import itertools
 import re
-from dataclasses import dataclass, field
 
 Place = tuple[int, ...]  # the subshells around a command, from the outside in
 
-_RESERVED = ("if", "then", "elif", "else", "while", "until", "do", "!", "coproc")
 _ASSIGNMENT = re.compile(r"\w+(\[[^\]]*\])?\+?=")
+_SETS = ("export", "local", "declare", "typeset", "readonly")  # NAME=text may follow these too
 _REDIRECT = re.compile(r"<<<|<<-|<<|<>|<&|>>|>&|>\||[<>]")
 _OPERATOR = re.compile(r"&&|\|\||\|&|;;|[;&|]")
 _numbers = itertools.count(1)
@@ -20,24 +19,27 @@ class Unreadable(Exception):
     """A quote or a bracket stays open, or a bracket seems to close in the middle of an if."""
 
 
-@dataclass
 class Command:
-    place: Place
-    words: list[str] = field(default_factory=list)  # the program first
-    names: dict[str, str] = field(default_factory=dict)  # or what it is: NAME=plain text
-    stdin: str | None = None  # text for it that stands in the command itself
-    certain: bool = True  # not inside an if, a loop or a function
-    before: str = ""  # the sign between it and the one before
-    then: str = ""  # the sign between it and the next one
+    """A program and its words, or names that are given a value."""
+
+    def __init__(self, place: Place, before: str = "") -> None:
+        self.place = place
+        self.words: list[str] = []  # the program first
+        self.names: dict[str, str] = {}  # with their text; a plain "$" when that isn't known
+        self.files: list[tuple[str, str]] = []  # what stands after a < or a >, with that sign
+        self.stdin: str | None = None  # text for it that stands in the command itself
+        self.certain = True  # not inside an if, a loop or a function
+        self.before = before  # the sign between it and the one before
+        self.then = ""  # the sign between it and the next one
 
     @property
-    def piped(self) -> bool:
-        """Whether it reads what another program writes."""
-        return self.before in ("|", "|&")
+    def fed(self) -> bool:
+        """Whether it reads what another program writes, or a file."""
+        return self.before in ("|", "|&") or any(sign == "<" for sign, _ in self.files)
 
 
 def commands(text: str, shell: str) -> list[Command]:
-    reader = (_PowerShell if shell == "PowerShell" else _Bash)(text)
+    reader = (_PowerShell if shell == "PowerShell" else _Bash)(text.replace("\r\n", "\n"))
     reader.script()
     return reader.found
 
@@ -65,9 +67,11 @@ class _Line:
             self.reader.promised.append((self.command, word, quoted, role == "<<-"))
         elif role == "<<<":
             self.command.stdin = word
-        elif not role and word in ("{", "}") and not quoted:
+        elif role:
+            self.command.files.append((role, word))
+        elif word in ("{", "}") and not quoted:
             self.close(word)
-        elif not role:
+        else:
             self.command.words.append(word)
 
     def close(self, sign: str) -> None:
@@ -75,18 +79,23 @@ class _Line:
         self.role = ""
         command, words = self.command, self.command.words
         command.then, given = sign, []
-        while words and (words[0] in _RESERVED or _ASSIGNMENT.match(words[0])):
+        self.reader.unwrap(words)
+        while words and (words[0] in self.reader.reserved or _ASSIGNMENT.match(words[0])):
             self.depth += words[0] in self.reader.blocks
-            given.append(words.pop(0))
+            word = words.pop(0)
+            given += [] if word in self.reader.reserved else [word]
         first = words[0] if words else ""
         self.depth += (first in self.reader.blocks) - (first in ("fi", "done", "esac"))
-        command.certain = not self.depth
+        command.certain = not self.depth and first != "local"  # it fails outside a function
         self.depth += (sign == "{") - (sign == "}")
+        if first in _SETS:
+            given, words[:] = [word for word in words[1:] if word[:1] != "-"], []
         if not words:
-            pairs = [word.partition("=") for word in given if "$" not in word]
-            command.names = {name: text for name, eq, text in pairs if eq and name.isidentifier()}
-        if words[1:2] == ["="] and words[0][0] == "$":  # PowerShell's way to assign
-            del words[:2]
+            pairs = [word.partition("=") for word in given]
+            command.names = {
+                re.split(r"\W", name)[0]: text if eq and name.isidentifier() else "$"
+                for name, eq, text in pairs
+            }
         if words or command.names:
             self.reader.found.append(command)
         elif sign == "&" and self.reader.found:  # as in { one; } &
@@ -95,8 +104,9 @@ class _Line:
 
 
 class _Bash:
-    escape, single, double, spaces, breaks = "\\", "'", '"', "", ""
+    escape, single, double, spaces = "\\", "'", '"', ""
     blocks: tuple[str, ...] = ("if", "while", "until", "for", "case", "select")
+    reserved = ("if", "then", "elif", "else", "while", "until", "do", "!", "coproc")
     plain = re.compile(r"""[^\s'"\\$`#;&|()<>]+""")
     within_quotes = re.compile(r"""[^"\\$`]+""")
 
@@ -104,6 +114,9 @@ class _Bash:
         self.text, self.at = text, 0
         self.found: list[Command] = []
         self.promised: list[tuple[Command, str, bool, bool]] = []  # here-documents still to come
+
+    def unwrap(self, words: list[str]) -> None:
+        """Take off what stands before a command in this shell only."""
 
     def script(self, end: str = "", place: Place = (), sums: bool = False) -> None:
         """Commands up to `end`. In sums, < and > are not about files."""
@@ -139,14 +152,14 @@ class _Bash:
                 line.add(self.double_quotes(self.double, place), True)
             elif ch in "$`@":
                 line.add(self.special(place))
-            elif ch == "#" and line.word is None and not sums:
+            elif ch == "#" and line.word is None:
                 self.at = self.line_end()
             elif ch == "#" or (sums and ch in "<>"):
                 line.add(ch)
                 self.at += 1
             elif ch in "<>":
                 self.redirect(line, place)
-            elif ch in self.breaks or ch in "()":
+            elif ch in "()":
                 line.close(ch)
                 self.at += 1
                 if ch == "(":
@@ -155,7 +168,7 @@ class _Bash:
                 self.at += 1
             else:
                 sign = _OPERATOR.match(self.text, self.at)
-                line.close(sign[0] if sign else ch)
+                line.close(sign[0] if sign else ch)  # in PowerShell also { and }
                 self.at += len(sign[0]) if sign else 1
 
     def inside(self, place: Place, sums: bool = False) -> None:
@@ -190,14 +203,11 @@ class _Bash:
                 following = self.text[self.at + 1 : self.at + 2]
                 parts.append(following if following in f'"$`{self.escape}' else ch + following)
                 self.at += 2
-            elif ch in "$`":
-                parts.append(self.special(place, False))
             else:
-                parts.append(ch)
-                self.at += 1
+                parts.append(self.special(place, False))
 
     def special(self, place: Place, outside: bool = True) -> str:
-        """$(commands), $((sums)), `commands`, $'text', or the $ of a name."""
+        """$(commands), $((sums)), `commands`, $'text', or a character that means nothing here."""
         if self.text.startswith("$(", self.at):
             self.at += 2
             self.inside(place, self.text.startswith("(", self.at))
@@ -212,7 +222,7 @@ class _Bash:
             self.at = text.end()
             return re.sub(r"\\(['\"\\])", r"\1", text[1])
         ch = self.text[self.at]
-        if ch == "`" or (outside and self.text.startswith("$'", self.at)):
+        if ch == "`":
             raise Unreadable
         self.at += 1
         return ch
@@ -258,14 +268,27 @@ class _Bash:
 
 
 class _PowerShell(_Bash):
-    escape, spaces, breaks, blocks = "`", ",", "{}", ()
+    escape, spaces, blocks = "`", ",", ()
     single, double = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'
     plain = re.compile("[^\\s'\"\u2018-\u201e`$#;&|()<>{},@]+")
     within_quotes = re.compile('[^"\u201c-\u201e`$]+')
     in_single_quotes = re.compile(
         f"[{single}]((?:[^{single}]|[{single}]{{2}})*)[{single}](?![{single}])"
     )
-    in_two_lines = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.S)
+    in_two_lines = re.compile(r"@(['\"])[ \t]*\n(.*?)\n\1@", re.S)
+    assignment = re.compile(r"([\[\]\w$:.{}]*[-+*/%?]{0,2}=)*")  # `[int]$a=`, or `=` alone
+
+    def unwrap(self, words: list[str]) -> None:
+        """`$a = rm x`, `@{ a = rm x }` and `return rm x` all run rm."""
+        at = 0
+        while at < len(words):
+            words[at] = self.assignment.sub("", words[at], count=1)
+            following = words[at + 1] if at + 1 < len(words) else ""
+            if words[at] and words[at].lower() not in ("return", "throw", "exit"):
+                if not re.match("[-+*/%?]{0,2}=", following):
+                    break
+            at += 1
+        del words[:at]
 
     def single_quotes(self) -> str:
         text = self.in_single_quotes.match(self.text, self.at)
@@ -275,7 +298,7 @@ class _PowerShell(_Bash):
         return re.sub(f"([{self.single}])[{self.single}]", r"\1", text[1])
 
     def special(self, place: Place, outside: bool = True) -> str:
-        if outside and self.text.startswith(("@'", '@"'), self.at):
+        if self.text.startswith(("@'", '@"'), self.at):
             text = self.in_two_lines.match(self.text, self.at)
             if not text:
                 raise Unreadable
