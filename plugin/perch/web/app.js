@@ -18,7 +18,8 @@ const SWITCHES = { // on each window's card: the name, and what it means
   alone: [
     'Works alone',
     'May push, merge and delete files of its project without asking you, even after a post. ' +
-      'If the project goes live on a push or a merge, that happens too. Everything else still asks.',
+      'For a window in your home folder, that is every project in there. If a project goes live ' +
+      'on a push or a merge, that happens too. Everything else still asks.',
   ],
   private: ['Private', 'A private window shows only its name and state, no posts.'],
 };

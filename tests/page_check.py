@@ -1103,7 +1103,7 @@ def test_a_window_can_work_alone_and_stop_that_again(run, visit):
     assert "Works alone" not in page.text(f"{scout} summary")
     page.click("#windows summary", "scout")
     said = page.text(f"{scout} .more")
-    assert "push, merge and delete" in said and "goes live" in said
+    assert "push, merge and delete" in said and "home folder" in said and "goes live" in said
     assert page.js(f"{switch}.getAttribute('aria-checked')") == "false"
     page.click(f"{scout} [data-does=alone]")
     page.until(shows(f"{scout} summary", "Works alone · Working"))
