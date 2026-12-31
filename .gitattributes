@@ -1,0 +1,3 @@
+# A script with Windows line ends doesn't run in Git Bash.
+* text=auto eol=lf
+*.png binary

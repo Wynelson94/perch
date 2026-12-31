@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="google" content="notranslate">
+<title>Perch</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<p id="notice" role="alert"></p>
+
+<main id="locked" hidden>
+  <img src="/icon.svg" alt="">
+  <p class="problem" role="alert"></p>
+  <p>Type <code>! perch open</code> in a Claude window.</p>
+  <p class="dim">Each link works once, so nobody else can use it. That is also why a bookmark doesn't open this page.</p>
+</main>
+
+<main id="app" hidden>
+  <section class="left" aria-label="Where things stand">
+    <p id="again" class="small" hidden>Your browser forgets about alerts each time Perch starts. <button class="link">Allow alerts again</button></p>
+
+    <form id="hello" class="ask" hidden>
+      <label for="owner">What should your windows call you?</label>
+      <div class="row">
+        <input id="owner" maxlength="40" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="off" autocomplete="off">
+        <button class="main">Save</button>
+      </div>
+      <p class="problem" role="alert"></p>
+    </form>
+
+    <div class="top">
+      <h2 id="needs">Needs you</h2>
+      <button id="alerts" class="small" role="switch" aria-checked="false">Alerts</button>
+    </div>
+    <div id="asks" aria-labelledby="needs" aria-live="polite" tabindex="-1"></div>
+
+    <h2 id="here">Windows</h2>
+    <div id="windows" aria-labelledby="here" tabindex="-1"></div>
+
+    <p id="settings" class="small dim"><span id="called"></span> <button id="rename" class="link">Change</button></p>
+  </section>
+
+  <section class="feed" aria-label="Feed">
+    <form id="compose">
+      <div class="row">
+        <textarea id="text" rows="1" placeholder="Tell everyone, or wake one with @" aria-label="Post to the windows" aria-autocomplete="list" aria-controls="names" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+        <button class="main">Post</button>
+      </div>
+      <ul id="names" role="listbox" aria-label="Windows" hidden></ul>
+      <p id="count" class="small dim"></p>
+      <p class="problem" role="alert"></p>
+    </form>
+    <input id="query" type="search" placeholder="Search posts" aria-label="Search posts" spellcheck="false" writingsuggestions="false" autocorrect="off" autocapitalize="off" autocomplete="off">
+    <div id="posts" tabindex="-1"></div>
+    <button id="older" hidden>Show older</button>
+  </section>
+</main>
+</body>
+</html>

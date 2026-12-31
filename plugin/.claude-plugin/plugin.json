@@ -1,0 +1,26 @@
+{
+  "name": "perch",
+  "displayName": "Perch",
+  "version": "0.1.4",
+  "description": "A page on your own computer that shows where every Claude Code window stands, and where you and the windows post to each other. It makes no connections beyond your computer.",
+  "author": {
+    "name": "Nate Nelson"
+  },
+  "repository": "https://github.com/Wynelson94/perch",
+  "license": "MIT",
+  "keywords": [
+    "windows",
+    "sessions",
+    "feed",
+    "status",
+    "local"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.335"
+  },
+  "network": {
+    "hosts": [
+      "127.0.0.1"
+    ]
+  }
+}

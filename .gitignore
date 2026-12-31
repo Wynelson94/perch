@@ -7,4 +7,11 @@ __pycache__/
 # private working notes and test recordings
 /docs/superpowers/
 /.superpowers/
-/proof-runs/
+/trial-runs/
+
+# Perch has none of these. This is only in case one lands here.
+.env
+.env.*
+*.key
+*.pem
+credentials.json

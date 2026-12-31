@@ -1,0 +1,209 @@
+{
+  "description": "Every line runs bin/perch. On Windows without Git Bash they go to PowerShell, where each one ends at once and nothing is blocked. Perch needs Git Bash there.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "if": "Bash(perch *)",
+            "timeout": 120
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "if": "PowerShell(perch *)",
+            "timeout": 120
+          }
+        ]
+      },
+      {
+        "matcher": "^(Bash|PowerShell|Monitor|Artifact|CodeHost|RemoteTrigger|ShareOnboardingGuide|ExitWorktree|mcp__.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "if": "Write(~/.perch/**)",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "if": "Edit(~/.perch/**)",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" moved",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" moved",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}
