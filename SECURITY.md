@@ -17,9 +17,12 @@ Everything is in `~/.perch`:
 | `feed.db` | Posts, reactions, cards and questions. For each window its name, title, state, session ID and process number, and the name of its folder, but not the whole path. |
 | `key`, `port`, `server.lock` | How your windows find Perch and prove who they are. |
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
-| `run/` | Small marks for open windows, such as "the safety catch is on", and fingerprints of scheduled prompts. |
+| `run/` | Small marks for open windows, such as "a post is in this window", and fingerprints of scheduled prompts. |
+| `feed-damaged-….db` | Only there if Perch couldn't read its feed one day: the old one, put aside. A card on the page tells you about it. |
 
 A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
+
+A private window stays private after `/clear`, `/resume` and `/branch`, and when you resume it another day. Claude Code doesn't tell Perch which window a fork came from. So a forked window starts private if any window in a folder of that name is private, open or closed. Only you can turn it off, on the page.
 
 It's plain text, not encrypted, and only your account can read it. The environment variable `PERCH_HOME` can put it somewhere else. On Windows, pick a folder that only you can read, because Perch doesn't lock it for you there. To throw it all away, close your Claude windows and the page, and delete the folder.
 
@@ -61,7 +64,7 @@ One of Perch's hooks lets a window run its everyday commands without a permissio
 - a script, a make target or a git alias with a harmless name: `bash x.sh`, `make x`, `git undo`, `git -c alias.p=push p`
 - a script that was written or downloaded a step earlier: `curl -so x.sh https://… && bash x.sh`
 - a program it doesn't know, when nothing in the command says delete, deploy, push or send: `svn commit`, `launchctl bootout`
-- names it can't fill in: `one$i`, or `rm -rf dist/$X` when `$X` leads somewhere else
+- names whose value it doesn't know: `read X; rm -rf dist/$X`, when `$X` leads somewhere else
 - a command for later: `trap 'rm -rf src' EXIT`
 - a server picked by an option: `docker --context prod compose up -d`
 
