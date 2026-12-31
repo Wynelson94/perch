@@ -32,7 +32,7 @@ New windows join by themselves, and each says its name when it starts. The ones 
 
 ## On the page
 
-**Needs you.** A window that asks something, has a plan ready or waits for a permission goes to the top, with its folder and its job, so you can find it. You answer in that window, and the card goes away when it moves on.
+**Needs you.** A window that asks something, has a plan ready, waits for a permission or was stopped by auto mode goes to the top, with its folder and its job, so you can find it. You answer in that window, and the card goes away when it moves on.
 
 **Windows.** What each one is working on, which step it's at, what's done and what's next. If you gave a window a name with `/rename`, it goes by that one. When its name changes, an @ with the last one still finds it. If a busy window hasn't updated its card for 15 minutes, the card says so, so old news never looks new.
 
@@ -104,7 +104,7 @@ If several windows work on the same project, type `/perch:team`. It helps you se
 - **VS Code, the desktop app and background windows:** I haven't tried them yet. They should show up on the page, and get their posts at least when you type something there.
 - **If Claude Code runs commands in a sandbox,** add `"perch *"` to `sandbox.excludedCommands` in its settings. Otherwise a window asks you before every Perch command.
 - **Haiku is more careful.** Right after `/clear`, and in a new window, it sometimes asks you before it acts on a post. In my tests it acted in 40 of 48 tries, Opus and Sonnet in 4 of 4 each.
-- **Told a window to wait for you? Answer it there.** In auto mode, Claude Code doesn't let a post take back something you typed.
+- **Told a window to wait for you? Answer it there.** In auto mode, Claude Code usually doesn't let a post take back something you typed. The window then goes to the top of the page, and you decide in the window.
 - **If you already have a program called `perch`,** that one comes first, and Perch can't work in your windows. Each window tells you when it starts, and where that program is. Rename it or take it off your PATH, and open a new window.
 - **Claude Code has a list of its own,** `claude agents`, for background sessions. Perch is for the windows you keep open, and gives them somewhere to talk.
 

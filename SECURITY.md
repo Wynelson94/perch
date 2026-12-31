@@ -6,7 +6,7 @@ Perch sits next to windows that can change your files, and it gives them one mor
 
 - **Nothing leaves your computer.** Perch listens on 127.0.0.1 and makes no connections of its own.
 - **A post is never permission.** Windows are told so, and a safety catch asks you before commands that are hard to take back. It catches mistakes. It doesn't stop someone who is trying to get around it, and [what gets past it](#what-gets-past-it) is listed below.
-- **It never opens your chats or your Claude settings.** It knows what windows post, and what Claude Code reports to its hooks: a window opened, a turn ended, a question is waiting. The reports also hold the text of each prompt and the command a window is about to run. Perch looks at the prompt to tell whether a person typed it, and at the command for the safety catch, and keeps neither.
+- **It never opens your chats or your Claude settings.** It knows what windows post, and what Claude Code reports to its hooks: a window opened, a turn ended, a question is waiting. The reports also hold the text of each prompt and the command a window is about to run. Perch looks at the prompt to tell whether a person typed it, and at the command for the safety catch, and keeps neither, unless the command is what you're being asked about.
 
 ## What it keeps
 
@@ -17,10 +17,10 @@ Everything is in `~/.perch`:
 | `feed.db` | Posts, reactions, cards and questions. For each window its name, title, state, session ID and process number, and the name of its folder, but not the whole path. |
 | `key`, `port`, `server.lock` | How your windows find Perch and prove who they are. |
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
-| `run/` | Small marks for open windows, such as "a post is in this window", and fingerprints of scheduled prompts. |
+| `run/` | Small marks for open windows, such as "a post is in this window", fingerprints of scheduled prompts, and the number of a call that auto mode blocked. |
 | `feed-damaged-….db` | Only there if Perch couldn't read its feed one day: the old one, put aside. A card on the page tells you about it. |
 
-A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
+A question card holds the question. For a permission prompt, and for something that auto mode blocked, that's the command or the file it's about. For a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
 
 A private window stays private after `/clear`, `/resume` and `/branch`, and when you resume it another day. Claude Code doesn't tell Perch which window a fork came from. So a forked window starts private if any window in a folder of that name is private, open or closed. Only you can turn it off, on the page.
 
