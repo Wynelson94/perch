@@ -104,6 +104,7 @@ def _prompt(event: Event, pid: int, at: float) -> Event | None:
     post = bool(_POST.search(text))
     typed = not (post or _AUTOMATIC.match(text) or _scheduled(pid, text))
     catch.turn_starts(pid, typed)
+    remove(run_file(pid, "blocked"))  # what this turn does doesn't answer "Run anyway?"
     if post:
         catch.post_entered(pid)
     got = _tell("turn", pid, **_where(event), at=at, typed=typed)
@@ -250,18 +251,41 @@ def _notice(event: Event, pid: int, at: float, agent: str) -> None:
     _asks(pid, at, agent, "permission", str(event.get("message") or "Needs you"), late=True)
 
 
+def _denied(event: Event, pid: int, at: float, agent: str) -> None:
+    """Auto mode blocked a call. When a turn ends with that, Claude Code asks "Run anyway?" and
+    reports it to nobody, so the feed has to know before."""
+    if agent:
+        return
+    write_private(run_file(pid, "blocked"), str(event.get("tool_use_id")))
+    tool, given = str(event.get("tool_name")), event.get("tool_input") or {}
+    wish = _wish(tool, given, str(event.get("cwd") or ""))
+    _asks(pid, at, agent, "blocked", f"Auto mode said no. Still wants to {wish}")
+
+
 def _moves(event: Event, pid: int, at: float, agent: str) -> None:
-    mark = _mark(pid, agent)
-    asked = mark.exists()
-    if not asked and (agent or run_file(pid, "turn").exists()):
+    mark, blocked = _mark(pid, agent), run_file(pid, "blocked")
+    asked, freed = mark.exists(), not agent and _went_past(event, blocked)
+    if not (asked or freed) and (agent or run_file(pid, "turn").exists()):
         return
     remove(mark)  # first, or it could take away the mark of the next question
     try:
-        _tell("moved", pid, at=at, agent=agent)
+        _tell("moved", pid, at=at, agent=agent, freed=freed)
     except client.Down:
         if asked:
             mark.touch()
         raise
+    if freed:
+        remove(blocked)
+
+
+def _went_past(event: Event, blocked: Path) -> bool:
+    """Whether this is a later step than the one with the blocked call."""
+    try:
+        call = blocked.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    calls = [one.get("tool_use_id") for one in event.get("tool_calls") or []]
+    return bool(calls) and call not in calls
 
 
 _TURNS = {
@@ -275,6 +299,7 @@ _TURNS = {
 _STEPS = {
     "PreToolUse": _before,
     "PermissionRequest": _permission,
+    "PermissionDenied": _denied,
     "Notification": _notice,
     "PostToolBatch": _moves,
     "SubagentStop": _moves,

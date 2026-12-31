@@ -35,7 +35,7 @@ case $1 in
     ;;
   moved) # does the feed have to hear of this step, or is this a turn that nobody reported?
     set -- moved "$run.tell"*
-    [ -e "$2" ] || [ ! -e "$run.turn" ] || exit 0
+    [ -e "$2" ] || [ -e "$run.blocked" ] || [ ! -e "$run.turn" ] || exit 0
     set -- moved
     ;;
 esac

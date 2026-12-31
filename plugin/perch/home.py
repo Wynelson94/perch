@@ -38,9 +38,10 @@ def unusable(error: Exception) -> str:
 def run_file(pid: int, kind: str) -> Path:
     """A small file about one window. `posts`: post text has entered it, so the safety catch is on.
     `typed`: except in this turn, which someone started by typing. `turn`: a turn is running.
-    `tell`, or `tell.` and the name of a subagent: the feed has to hear of its next step. `crons`:
-    fingerprints of its scheduled prompts. After an update a window can have parts of the old and
-    the new version for a while, so these names keep their meaning."""
+    `tell`, or `tell.` and the name of a subagent: the feed has to hear of its next step. `blocked`:
+    the number of the call that auto mode has blocked in this turn. `crons`: fingerprints of its
+    scheduled prompts. After an update a window can have parts of the old and the new version for a
+    while, so these names keep their meaning."""
     folder = home() / "run"
     folder.mkdir(mode=ONLY_ME, exist_ok=True)
     return folder / f"{pid}.{kind}"

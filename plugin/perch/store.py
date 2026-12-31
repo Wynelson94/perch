@@ -32,7 +32,9 @@ PAIR_POSTS, PAIR_SECONDS = 6, 10 * 60
 CARD_LIMITS = {"job": 120, "done": 400, "next": 200}
 PROMPTS = ("box", "plan", "permission")
 FROM_HOOKS = (*PROMPTS, "stopped")  # cards that go when the window goes on
-WINDOW_KINDS = (*FROM_HOOKS, "ask")
+WINDOW_KINDS = (*FROM_HOOKS, "blocked", "ask")
+# Claude Code asks about a call that auto mode has blocked, but only when the turn is over.
+ASKED = "(kind != 'blocked' OR win NOT IN (SELECT id FROM windows WHERE state = 'working'))"
 ALL_AGENTS = "*"  # the window and its subagents
 # Of the posts p, those that may be seen: the owner's, and those of windows that aren't private.
 OPENLY = "(p.win IS NULL OR p.win NOT IN (SELECT id FROM windows WHERE private))"
@@ -619,7 +621,8 @@ class Store:
             self._may_wake()
             rows = {row["id"]: row for row in self._open_rows() if not row["away"]}
             asks = []
-            for ask in self._all("SELECT * FROM asks WHERE NOT cleared ORDER BY at, id"):
+            open_cards = f"SELECT * FROM asks WHERE NOT cleared AND {ASKED} ORDER BY at, id"
+            for ask in self._all(open_cards):
                 one, two = (_who(rows.get(ask[key])) for key in ("win", "other"))
                 hidden = bool(ask["win"] in rows and rows[ask["win"]]["private"])
                 asks.append(
@@ -632,7 +635,9 @@ class Store:
                         "other": two,
                     }
                 )
-            waits = f"SELECT win FROM asks WHERE cleared != ? AND kind IN {WINDOW_KINDS}"
+            waits = (
+                f"SELECT win FROM asks WHERE cleared != ? AND kind IN {WINDOW_KINDS} AND {ASKED}"
+            )
             blocked = {ask["win"] for ask in self._all(waits, GONE)}
             return {
                 "owner": self.owner,
