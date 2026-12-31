@@ -1,0 +1,7 @@
+[
+  {
+    "name": "posts",
+    "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/perch\" listen",
+    "description": "Perch posts"
+  }
+]

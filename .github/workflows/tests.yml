@@ -1,0 +1,39 @@
+# The tests on all three systems. Not after every push: the minutes of a private repository are
+# counted, and those of a Mac ten times. So only for main, for a pull request, and for branches
+# whose names start with try/, those without the Mac.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, "try/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/heads/try/') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        python: ["3.9", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest
+      - run: python -m pytest -q
+      - name: The page in a real browser, the style and the types
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.14'
+        run: |
+          python -m pip install ruff mypy
+          python -m pytest -q tests/page_check.py
+          python -m ruff check .
+          python -m ruff format --check .
+          python -m mypy
