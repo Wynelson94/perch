@@ -8,6 +8,7 @@ __pycache__/
 /docs/superpowers/
 /.superpowers/
 /proof-runs/
+/trial-runs/
 
 # Perch has none of these. This is only in case one lands here.
 .env

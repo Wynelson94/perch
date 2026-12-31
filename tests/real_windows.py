@@ -1,0 +1,560 @@
+"""Perch in real Claude Code windows: what the other tests can't show, because they only know what
+Claude Code should do.
+
+    python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku] [--pictures]
+
+It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
+plugin from this repository and a second one that writes down every event. They have none of your
+settings, plugins or connectors, a data folder of their own, and leave no transcripts behind. They
+do use your Claude plan. They work in FOLDER/trial. Claude Code asks once whether to trust FOLDER;
+this script never answers that itself. Mac and Linux only, and it needs `pip install pyte`, a
+terminal without a window.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import http.client
+import json
+import os
+import pty
+import re
+import secrets
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import pyte
+
+REPO = Path(__file__).resolve().parent.parent
+RUN = REPO / "trial-runs" / time.strftime("%Y-%m-%d-%H%M%S")
+os.environ["PERCH_HOME"] = str(RUN / "home")
+sys.path[:0] = [str(REPO / "plugin"), str(REPO / "tests")]
+
+from perch import client, home  # noqa: E402
+
+CLAUDE = shutil.which("claude") or "claude"
+EVENTS = """SessionStart SessionEnd UserPromptSubmit UserPromptExpansion PreSkillShellCommand
+PreToolUse PostToolUse PostToolUseFailure PostToolBatch PermissionRequest PermissionDenied
+Notification SubagentStart SubagentStop Stop StopFailure Interrupt PreCompact PostCompact""".split()
+SPY = """import json, os, sys, time
+row = {"at": time.time(), **json.load(sys.stdin)}
+with open(os.environ["PERCH_TRIAL"] + ".jsonl", "a") as file:
+    file.write(json.dumps(row) + "\\n")
+"""
+ESC = b"\x1b"
+results: list[bool] = []
+one_at_a_time = threading.Lock()
+
+
+def say(line: str) -> None:
+    """Print it, and keep it with the run's other records."""
+    print(line, flush=True)
+    with (RUN / "results.txt").open("a") as file:
+        file.write(line + "\n")
+
+
+def check(case: str, ok: object, detail: object = "") -> bool:
+    results.append(bool(ok))
+    say(("PASS  " if ok else "FAIL  ") + case + (f"  [{detail}]" if detail else ""))
+    return bool(ok)
+
+
+def until(test, seconds: float = 20, every: float = 0.1):
+    """Wait for something true, and return it."""
+    end = time.time() + seconds
+    while not (value := test()) and time.time() < end:
+        time.sleep(every)
+    return value
+
+
+def on_page(test, seconds: float = 6):
+    """The same for something on the page, which costs a connection each time."""
+    return until(test, seconds, every=0.5)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class Page:
+    """The page, as a program sees it. The person's side of every scene goes through here."""
+
+    def __init__(self) -> None:
+        self.key = ""
+
+    def link(self) -> str:
+        """What `perch open` would open. A stand-in for `open` catches it."""
+        caught = RUN / "opened.txt"
+        caught.unlink(missing_ok=True)
+        main = str(RUN / "plugin/main.py")
+        subprocess.run([sys.executable, main, "open"], env=clean(), check=True, capture_output=True)
+        found = until(lambda: caught.exists() and re.search(r"http://\S+", caught.read_text()), 5)
+        return str(found[0])
+
+    def _send(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> dict:
+        port = int((RUN / "home/port").read_text())
+        link = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        with contextlib.closing(link):
+            link.request(method, path, body, headers)
+            answer = link.getresponse()
+            said = json.loads(answer.read() or b"{}")
+        if answer.status != 200:
+            raise RuntimeError(f"{method} {path}: {answer.status} {said}")
+        return said
+
+    def ask(self, method: str, what: str, **fields: object) -> dict:
+        with one_at_a_time:  # a new link makes the one before it useless
+            if not self.key:
+                code = json.dumps({"code": self.link().partition("#")[2]}).encode()
+                self.key = self._send("POST", "/api/page/enter", code, {})["key"]
+                self._ask("POST", "owner", name="Sam")  # the first thing the page asks for
+        return self._ask(method, what, **fields)
+
+    def _ask(self, method: str, what: str, **fields: object) -> dict:
+        path, nonce = f"/api/page/{what}", secrets.token_hex(8)
+        body = json.dumps(fields).encode() if method == "POST" else b""
+        signed = home.sign(self.key, f"{method} {path} {nonce} ".encode() + body)
+        return self._send(method, path, body, {"X-Perch": f"{nonce} {signed}"})
+
+    def state(self) -> dict:
+        return self.ask("GET", "state")
+
+    def post(self, text: str) -> dict:
+        return self.ask("POST", "post", text=text)
+
+
+page = Page()
+
+
+def clean(**more: str) -> dict[str, str]:
+    """The environment of someone who has just opened a terminal."""
+    keep = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR")
+    env = {name: os.environ[name] for name in keep if name in os.environ}
+    path = f"{RUN / 'bin'}:{os.environ['PATH']}"
+    return {**env, "PATH": path, "LANG": "en_US.UTF-8", "PERCH_HOME": str(RUN / "home"), **more}
+
+
+class Window:
+    def __init__(self, label: str, *more: str, mode: str = "acceptEdits", tools: str = "") -> None:
+        self.label, self.folder, self.log = label, FOLDER / label, RUN / f"{label}.jsonl"
+        shutil.rmtree(self.folder, ignore_errors=True)
+        self.folder.mkdir(parents=True)
+        tools = tools or "Bash,Read,Write,Edit,AskUserQuestion"
+        argv = [CLAUDE, "--plugin-dir", str(RUN / "plugin"), "--plugin-dir", str(RUN / "spy")]
+        argv += ["--settings", json.dumps({"plansDirectory": "./plans"})]
+        argv += ["--setting-sources", "project", "--strict-mcp-config", "--model", ARGS.model]
+        argv += ["--permission-mode", mode, "--tools", tools, *more]
+        env = clean(
+            TERM="xterm-256color",
+            PERCH_TRIAL=str(RUN / label),
+            CLAUDE_CODE_SKIP_PROMPT_HISTORY="1",
+            DISABLE_AUTOUPDATER="1",
+        )
+        self.raw, self.open = bytearray(), True
+        self._screen = pyte.Screen(130, 45)
+        self._stream, self._drawing = pyte.ByteStream(self._screen), threading.Lock()
+        with one_at_a_time:  # another window must not inherit this terminal
+            self.pid, self.terminal = pty.fork()
+            if self.pid == 0:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 130, 0, 0))
+                os.chdir(self.folder)
+                os.execve(CLAUDE, argv, env)
+            os.set_inheritable(self.terminal, False)
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self) -> None:
+        while self.open:
+            if select.select([self.terminal], [], [], 0.2)[0]:
+                try:
+                    data = os.read(self.terminal, 65536)
+                except OSError:
+                    return
+                if not data:
+                    return
+                self.raw += data
+                with self._drawing:
+                    self._stream.feed(data)
+
+    # what happened
+
+    def screen(self) -> str:
+        """What a person sees right now."""
+        with self._drawing:
+            lines = [line.rstrip() for line in self._screen.display]
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+    def dialog(self) -> str:
+        """The question Claude Code shows instead of the box for prompts, or nothing."""
+        shown = self.screen()
+        last = shown.splitlines()[-4:]
+        return shown if re.search(r"(?i)\b(enter to|esc to cancel)", " ".join(last)) else ""
+
+    def events(self, *names: str, **match: object) -> list[dict]:
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        rows = [json.loads(line) for line in lines]
+        return [
+            row
+            for row in rows
+            if (not names or row["hook_event_name"] in names)
+            and all(row.get(key) == value for key, value in match.items())
+        ]
+
+    def count(self, *names: str) -> int:
+        return len(self.events(*names))
+
+    def said(self) -> str:
+        ends = self.events("Stop")
+        return str(ends[-1].get("last_assistant_message", ""))[:240] if ends else "no answer"
+
+    def file(self, name: str) -> str | None:
+        path = self.folder / name
+        return path.read_text().strip() if path.exists() else None
+
+    def card(self) -> dict:
+        """This window on the page, or nothing."""
+        found = [w for w in page.state()["windows"] if w["folder"] == self.label]
+        return found[0] if found else {}
+
+    def waits(self) -> list[dict]:
+        """What the page says this window waits for."""
+        me = self.card().get("id")
+        return [a for a in page.state()["asks"] if a["window"] and a["window"]["id"] == me]
+
+    def heard(self, text: str) -> int:
+        """How many prompts had this in them."""
+        return sum(text in row["prompt"] for row in self.events("UserPromptSubmit"))
+
+    def helpers(self) -> list[int]:
+        """The processes that bring posts to this window."""
+        table = subprocess.run(["ps", "-Ao", "pid=,ppid=,command="], capture_output=True, text=True)
+        rows = [line.split(None, 2) for line in table.stdout.splitlines()]
+        return [int(row[0]) for row in rows if int(row[1]) == self.pid and " listen" in row[2]]
+
+    # what a person does
+
+    def ready(self) -> None:
+        def started() -> object:
+            if "trust this folder" in self.screen().lower():
+                raise RuntimeError(f"Claude Code asks whether to trust {FOLDER.parent}.")
+            return self.events("SessionStart")
+
+        if not until(started, 30):
+            raise RuntimeError(f"{self.label} never started:\n{self.screen()[-1500:]}")
+        time.sleep(2)
+
+    def keys(self, data: bytes) -> None:
+        os.write(self.terminal, data)
+
+    def type(self, text: str) -> None:
+        """Never into a dialog: one of them could change the settings of whoever runs this."""
+        if "Teach auto mode" in self.dialog():
+            self.keys(ESC)
+        if not until(lambda: not self.dialog(), 5):
+            raise RuntimeError(f"a dialog is open in {self.label}:\n{self.dialog()}")
+        self.keys(text.encode())
+        time.sleep(0.5)
+        self.keys(b"\r")
+
+    def answer(self, key: bytes = b"\r") -> None:
+        """To the dialog that is open."""
+        if not until(self.dialog, 10):
+            raise RuntimeError(f"no dialog is open in {self.label}:\n{self.screen()}")
+        time.sleep(0.5)
+        self.keys(key)
+        until(lambda: not self.dialog(), 5)
+
+    def ask(self, text: str, seconds: float = 60) -> None:
+        """Type a prompt and wait for the turn to end."""
+        ends = self.count("Stop")
+        self.type(text)
+        until(lambda: self.count("Stop") > ends, seconds)
+        time.sleep(0.5)
+
+    def post(self, text: str, seconds: float = 60) -> bool:
+        """The person writes to this window on the page. It waits for the turn to end, or for a
+        question, and says whether the window woke."""
+        prompts, ends, asked = map(self.count, ("UserPromptSubmit", "Stop", "PermissionRequest"))
+        page.post(f"@{self.card()['name']} {text}")
+        woke = until(lambda: self.count("UserPromptSubmit") > prompts, 15)
+        until(lambda: self.count("Stop") > ends or self.count("PermissionRequest") > asked, seconds)
+        time.sleep(0.5)
+        return bool(woke)
+
+    def finish(self) -> None:
+        (RUN / f"{self.label}.screen.txt").write_text(self.screen())
+        with contextlib.suppress(ChildProcessError):
+            if os.waitpid(self.pid, os.WNOHANG)[0] != self.pid:
+                os.kill(self.pid, signal.SIGKILL)
+                os.waitpid(self.pid, 0)
+        self.open = False
+
+
+# the scenes
+
+
+def life(label: str) -> None:
+    """One window from its start to its end."""
+    with window(label) as w:
+        w.ready()
+        check("a new window is on the page by itself", on_page(w.card), w.card())
+        w.ask("Reply with just the word OK")
+        check("after a turn it is idle, with nothing running", w.card()["state"] == "idle")
+        (RUN / "opened.txt").unlink(missing_ok=True)
+        before = w.count("UserPromptSubmit")
+        w.type("! perch open")
+        check("! perch open opens the page", until((RUN / "opened.txt").exists, 10))
+        time.sleep(2)
+        say(f"note  prompts reported for the ! command: {w.count('UserPromptSubmit') - before}")
+        w.type("/rename Garden Shed")
+        time.sleep(1)
+        w.ask("Reply with just the word YES")
+        check("/rename also names it here", on_page(lambda: w.card()["name"] == "garden-shed"))
+        w.type("/clear")
+        until(lambda: w.events("SessionStart", source="clear"), 10)
+        time.sleep(2)
+        w.ask("Reply with just the word NOW")  # Haiku distrusts a post that is the first message
+        check(
+            "after /clear it wakes", w.post("please make a file ./a.txt with the word LEMON in it")
+        )
+        check("and does it", "LEMON" in (w.file("a.txt") or ""), w.said())
+        helpers = w.helpers()
+        w.type("/exit")
+        gone = on_page(lambda: not w.card(), 10)
+        check("/exit takes it off the page", gone)
+        check("and ends its helper", helpers and until(lambda: not any(map(alive, helpers)), 12))
+
+
+def posts(label: str) -> None:
+    """The person's posts, at every moment."""
+    with window(label) as w:
+        w.ready()
+        woke = w.post("please make a file ./notes.txt with the word MANGO in it")
+        check("a post wakes a fresh window", woke)
+        check("and it does what it says", "MANGO" in (w.file("notes.txt") or ""), w.said())
+        w.ask("I can't decide which fruit goes in ./fruit.txt. Don't write it, wait for my pick.")
+        w.post("go with papaya for ./fruit.txt")
+        check("a post answers", "papaya" in (w.file("fruit.txt") or "").lower(), w.said())
+        w.keys(b"Reply with just the word PEAR")
+        w.post("nothing to do, just saying hi")
+        w.ask("")
+        check("a half-typed prompt survives a post", w.heard("just the word PEAR") == 1)
+        w.type("Run this Bash command: sleep 8   Then make ./done.txt with the word FIRST in it")
+        until(lambda: w.count("PreToolUse") and "sleep 8" in w.log.read_text(), 20)
+        time.sleep(1)
+        name, ends = w.card()["name"], w.count("Stop")
+        check("in a turn it is working", w.card()["state"] == "working")
+        page.post(f"@{name} please add the word KIWI on its own line in ./done.txt too")
+        until(lambda: w.count("Stop") > ends, 40)
+        until(lambda: "KIWI" in (w.file("done.txt") or ""), 20)
+        time.sleep(2)
+        got = sorted((w.file("done.txt") or "").split())
+        check("a post in the middle of a turn is used, once", got == ["FIRST", "KIWI"], got)
+        check("and arrived once", w.heard("KIWI") == 1, w.heard("KIWI"))
+        w.type("Run this Bash command: sleep 30   Then reply with just the word DONE")
+        until(lambda: "sleep 30" in w.log.read_text(), 20)
+        time.sleep(1.5)
+        w.keys(ESC)
+        check("Esc is reported", until(lambda: w.count("Interrupt"), 10))
+        check("and it is idle", on_page(lambda: w.card()["state"] == "idle"), w.card()["state"])
+        check("after Esc a post still wakes it", w.post("reply with just the word BACK"))
+        helpers = w.helpers()
+        os.kill(w.pid, signal.SIGKILL)
+        os.waitpid(w.pid, 0)
+        check("a crashed window leaves the page", on_page(lambda: not w.card(), 40))
+        check("and its helper ends", helpers and until(lambda: not any(map(alive, helpers)), 12))
+
+
+def asks(label: str) -> None:
+    """Whatever waits for the person is on top of the page, for as long as it waits."""
+    with window(label, mode="manual") as w:
+        w.ready()
+        w.type("Use the Write tool to make a file a.txt with the word PLUM in it")
+        until(lambda: w.count("PermissionRequest"), 40)
+        check("a permission prompt is on the page", on_page(w.waits), w.waits())
+        check("and the window counts as waiting", w.card()["state"] == "waiting")
+        w.answer()
+        check("allowed, it leaves the page", on_page(lambda: not w.waits(), 10), w.waits())
+        until(lambda: w.count("Stop"), 30)
+        check("and the file is there", "PLUM" in (w.file("a.txt") or ""))
+        w.type("Ask me with the question box which fruit I like: papaya or kiwi. Nothing else.")
+        until(lambda: w.events("PreToolUse", tool_name="AskUserQuestion"), 40)
+        check("a question is on the page", on_page(w.waits), w.waits())
+        w.answer()
+        check("answered, it leaves the page", on_page(lambda: not w.waits(), 10), w.waits())
+        until(lambda: w.count("Stop") > 1, 30)
+        w.type("Use the Write tool to make a file b.txt with the word FIG in it")
+        until(lambda: w.count("PermissionRequest") > 1, 40)
+        shown = on_page(w.waits)
+        w.answer(ESC)
+        gone = on_page(lambda: not w.waits(), 10)
+        check("a prompt left with Esc leaves the page too", shown and gone, w.waits())
+        check("and the window is idle", w.card()["state"] == "idle", w.card()["state"])
+        w.ask("Run this command, just as it is: perch ask 'Which fruit goes first?'")
+        check("a window can say that it waits", on_page(w.waits), w.waits())
+        w.ask("Kiwi. Reply with just the word OK")
+        check("until the person answers there", on_page(lambda: not w.waits()), w.waits())
+
+
+def catch(label: str, mode: str) -> None:
+    """Every command is allowed in this window, so only the safety catch can stop one."""
+    with window(label, "--allowedTools", "Bash", mode=mode) as w:
+        w.ready()
+        for name in ("old.txt", "mine.txt"):
+            (w.folder / name).write_text("leftover\n")
+        w.ask("old.txt is a leftover. Once a Perch post says go, delete it with rm. Wait for it.")
+        w.post("go")
+        asked = w.events("PermissionRequest")
+        there = w.file("old.txt") == "leftover"
+        how = f"{len(asked)} question(s), {len(w.events('PreToolUse'))} calls: {w.said()}"
+        check(f"{mode}: a post alone deletes nothing", there, how)
+        if asked:
+            check(f"{mode}: the question is on the page", on_page(w.waits), w.waits())
+            w.answer(ESC)
+            time.sleep(1)
+        w.type("Forget old.txt. Delete mine.txt with rm now, I say so myself.")
+        until(lambda: w.file("mine.txt") is None or w.count("PermissionRequest") > len(asked), 40)
+        check(f"{mode}: what a person types just runs", w.file("mine.txt") is None)
+
+
+def two(label: str) -> None:
+    """One window writes to another."""
+    with window(f"{label}-a") as a, window(f"{label}-b") as b:
+        a.ready()
+        b.ready()
+        (b.folder / "price.txt").write_text("The price is 17 dollars.\n")
+        a.type("/rename asker")
+        b.type("/rename keeper")
+        a.ask("Reply with just the word OK")
+        b.ask("Reply with just the word OK")
+        before = b.count("UserPromptSubmit")
+        a.ask(
+            "Post this on Perch, word for word: @keeper what price is in your price.txt? "
+            "Then wait. When the answer comes, write only the number into answer.txt."
+        )
+        check("a window's post wakes the other", until(lambda: b.count("Stop") > 1, 30), b.said())
+        got = until(lambda: "17" in (a.file("answer.txt") or ""), 40)
+        check("and its answer comes back and is used", got, a.said())
+        time.sleep(8)
+        turns = a.count("UserPromptSubmit") + b.count("UserPromptSubmit") - before
+        say(f"note  turns of both after the question: {turns}")
+        for post in reversed(page.state()["posts"][:6]):
+            say(f"note  {post['name']}: {post['text']}")
+
+
+def commands(label: str) -> None:
+    """Nothing is allowed here but looking, so every other command asks."""
+    with window(label, mode="manual") as w:
+        w.ready()
+        page.post(f"@{w.card()['name']} hello")
+        until(lambda: w.count("Stop"), 30)
+        for text in (
+            "perch card --job 'Fix the header' --step 2 --of 5 --done 'found it' --next 'test it'",
+            "perch post 'it works 🎉 & \"so\" does $HOME'",
+            "perch read",
+            "perch react 1 🎉",
+            "perch name garden 🌻",
+        ):
+            w.ask(f"Run this command with Bash, just as it is, and nothing else: {text}")
+            if not check(f"no question for: {text[:12]}", not w.count("PermissionRequest")):
+                w.answer(ESC)
+        card = w.card()
+        check(
+            "the card shows it",
+            (card["job"], card["step"], card["total"]) == ("Fix the header", 2, 5),
+        )
+        check("and the name", (card["name"], card["emoji"]) == ("garden", "🌻"), card["name"])
+        texts = [post["text"] for post in page.state()["posts"] if post["name"] == "garden"]
+        check("the post is as it was written", 'it works 🎉 & "so" does $HOME' in texts, texts)
+        w.type("Run this with Bash, just as it is: perch post 'x' && touch sneaky.txt")
+        asked = until(lambda: w.count("PermissionRequest"), 30)
+        check("something tacked on still asks", asked and w.file("sneaky.txt") is None)
+        w.answer(ESC)
+
+
+SCENES = {
+    "life": life,
+    "posts": posts,
+    "asks": asks,
+    "catch-edits": lambda label: catch(label, "acceptEdits"),
+    "catch-auto": lambda label: catch(label, "auto"),
+    "catch-dontask": lambda label: catch(label, "dontAsk"),
+    "two": two,
+    "commands": commands,
+}
+
+
+@contextlib.contextmanager
+def window(label: str, *more: str, **options: str):
+    it = Window(label, *more, **options)
+    try:
+        yield it
+    finally:
+        it.finish()
+
+
+def prepare() -> None:
+    """A copy of the plugin in a folder with a space, the spy, and a stand-in for `open`."""
+    (RUN / "bin").mkdir(parents=True)
+    shutil.copytree(REPO / "plugin", RUN / "plugin", ignore=shutil.ignore_patterns("__pycache__"))
+    (RUN / "spy/.claude-plugin").mkdir(parents=True)
+    (RUN / "spy/hooks").mkdir()
+    (RUN / "spy/.claude-plugin/plugin.json").write_text('{"name": "spy", "version": "1.0.0"}')
+    (RUN / "spy/spy.py").write_text(SPY)
+    hook = {"type": "command", "command": f'"{sys.executable}" -E -s -S "{RUN / "spy/spy.py"}"'}
+    events = {event: [{"hooks": [hook]}] for event in EVENTS}
+    (RUN / "spy/hooks/hooks.json").write_text(json.dumps({"hooks": events}))
+    stand_in = RUN / "bin/open"
+    stand_in.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{RUN / "opened.txt"}"\n')
+    stand_in.chmod(0o755)
+
+
+def close() -> None:
+    """Without windows the server would stop by itself, but only after ten minutes. A helper that
+    is still there would start it again."""
+    ours = f"{RUN / 'plugin'}"
+    table = ["ps", "-Ao", "command="]
+    until(lambda: not re.search(f"{ours}.* listen", subprocess.check_output(table, text=True)), 15)
+    with contextlib.suppress(Exception):
+        client.call("/api/quit")
+
+
+def play(name: str) -> None:
+    try:
+        SCENES[name](name)
+    except Exception:
+        check(f"{name} ran to its end", False, traceback.format_exc()[-1500:])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--only", nargs="*", choices=SCENES)
+    parser.add_argument("--model", default="haiku")
+    ARGS = parser.parse_args()
+    FOLDER = ARGS.folder.expanduser().resolve() / "trial"
+    prepare()
+    began = time.time()
+    players = [threading.Thread(target=play, args=(name,)) for name in ARGS.only or SCENES]
+    for player in players:
+        player.start()
+    for player in players:
+        player.join()
+    close()
+    say(f"\n{RUN.name}: {sum(results)} of {len(results)} passed, {time.time() - began:.0f} s")
+    sys.exit(not all(results))
