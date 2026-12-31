@@ -212,6 +212,14 @@ def test_the_names_and_versions_agree():
     assert plugin["network"] == {"hosts": ["127.0.0.1"]}
 
 
+def test_claude_code_has_to_be_new_enough_for_every_event():
+    """An older one complains about an event it doesn't know, or loads none of the hooks."""
+    newest = {"PreSkillShellCommand": 332, "Interrupt": 335}  # 2.1.…, from its changelog
+    plugin = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    assert newest.keys() <= HOOKS.keys()
+    assert plugin["engines"] == {"claude-code": f">=2.1.{max(newest.values())}"}
+
+
 @pytest.mark.skipif(not (REPO / ".git").exists(), reason="needs the repository")
 def test_what_has_to_be_a_program_is_one_for_git_too():
     listed = ["git", "-C", str(REPO), "ls-files", "-s", "plugin/bin/perch"]

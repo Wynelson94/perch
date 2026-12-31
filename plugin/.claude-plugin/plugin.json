@@ -16,7 +16,7 @@
     "local"
   ],
   "engines": {
-    "claude-code": ">=2.1.311"
+    "claude-code": ">=2.1.335"
   },
   "network": {
     "hosts": [
