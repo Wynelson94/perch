@@ -443,7 +443,9 @@ class _Check:
                 return what
         if variable and values:
             self.values[variable[1]] = values
-        name, args = _program(words[0]), words[1:]
+        # a word with spaces can be code for another shell, which doesn't know these names
+        args = [word if re.search(r"\s", word) else self.filled(word) for word in words[1:]]
+        name = _program(words[0])
         if name in _SHELLS:
             return self.a_shell(name, args, command, cwd)
         if name in _TAKES_IN:
@@ -470,9 +472,9 @@ class _Check:
         if name in ("curl", "wget") and _web("iwr", args):
             return SENDS  # in PowerShell these can be other names for Invoke-WebRequest
         if name == "curl":
-            return _curl([self.filled(word) for word in args])
+            return _curl(args)
         if name in ("wget", "http", "https", "xh", *_WEB):
-            return _web(name, [self.filled(word) for word in args])
+            return _web(name, args)
         if name in _SEND:
             return None if name == "scp" and _comes_here(args) else SENDS
         if name in _DATABASES:
@@ -487,7 +489,7 @@ class _Check:
             what = self.judge(args, command, cwd)
             if what or not maybe_empty:
                 return what
-        return self.any_other(words, command, cwd)
+        return self.any_other([words[0], *args], command, cwd)
 
     def any_other(self, words: list[str], command: Command, cwd: str | None) -> str | None:
         """A program without rules of its own. Its name and its words can still say it."""
@@ -772,8 +774,10 @@ class _Check:
         takes_a_word = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
         while args and args[0].startswith("-"):
             if args[0] == "-C":
-                path = os.path.join(cwd or "", *args[1:2])
-                cwd = path if os.path.isabs(path) else None
+                path = os.path.join(cwd or "", os.path.expanduser("".join(args[1:2])))
+                cwd = path if os.path.isabs(path) and "$" not in path else None
+            elif args[0].startswith(("--git-dir", "--work-tree")):
+                cwd = None
             args = args[2 if args[0] in takes_a_word else 1 :]
         if not args:
             return None

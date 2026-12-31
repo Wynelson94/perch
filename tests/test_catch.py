@@ -75,7 +75,8 @@ ASK = {
         *["S=/tmp/x | rm -rf $S/y", "S=/tmp/x; rm -rf ${S%/*}/../work/app/src", "S=/tmp & rm $S/y"],
         *["S=/tmp/x; bash -c 'rm -rf $S/y'", "S=/tmp/x; rm -rf $S/../../work/app/src"],
         *["rm -rf $S/x; S=/tmp/x", "f() { rm $S/y; }; S=/tmp/x; f"],
-        *["S=/tmp/x; . ./env; rm -rf $S/y"],
+        *["S=/tmp/x; . ./env; rm -rf $S/y", "S=/tmp/x; sudo bash -c 'rm -rf $S/y'"],
+        *["S=/tmp/x; ls | xargs sh -c 'rm -rf $S/y'", "S=/tmp/x; time zsh -c 'rm -rf $S/y'"],
         *["R=rm; R=rm; $R x", "f() { R=rm; }; f; $R x", "$R x; R=rm", 'R=rm; bash -c "$R x"'],
         *["R=; $R rm x", 'bash -c "S=/tmp/x; rm -rf $S/y"', "S=/tmp/x; eval 'T=1'; rm -rf $S/y"],
         *['R=rm; R="$R -v"; $R x', "$DRY_RUN rm -rf src", "if a; then D=echo; fi; $D rm x"],
@@ -217,9 +218,13 @@ ASK = {
         *["cd $X; git -C web checkout notes.md", "git --git-dir /tmp/a/.git reset --hard"],
         *["git switch --force-create x main", "git submodule deinit -f ."],
         "git diff --name-only | xargs git checkout --",
+        # -C goes somewhere else than the folder before it
+        *["cd /tmp; git -C ~/work clean -fdx", "cd /tmp; git -C $X reset --hard"],
+        *["X=~/work; cd /tmp; git -C $X checkout -- .", "cd /tmp; git -C /work reset --hard"],
     ],
     PUSHES: [
         *["git push", "git push -q", "git -C . push -q", "git -c a.b=c push -q", "git  push -q"],
+        *["A=push; git $A", "A=pu; git ${A}sh origin", "for a in fetch push; do git $a; done"],
         *["git --no-pager push -q", "git --git-dir=.git push", "git --git-dir .git push"],
         *["command git push -q", "env git push -q", "/usr/bin/git push -q", "git p\\\nush"],
         *["git push -q origin +main", "git push --force", "git push origin --delete topic"],
@@ -286,6 +291,7 @@ ASK = {
         *["npx tsx scripts/deploy.ts", "tsx scripts/deploy.ts", "ts-node scripts/publish.ts"],
         *["npm run deployProd", "npx tsx scripts/publishDocs.ts", "npm run testAndDeploy"],
         *["npm run ship", "./ship.sh", "just ship"],
+        *["T=deploy; make $T", "for t in build deploy; do npm run $t; done", "D=x; make $D-push"],
         *["npx zx scripts/deploy.mjs", "deno run -A deploy.ts", "deno task deploy"],
         *["node -r dotenv/config deploy.js", "nx affected --target=deploy", "mix hex.publish"],
         *["python3 -m deploy -e prod", "node deploy.js -e prod", "python3 -u deploy.py -c x"],
@@ -600,6 +606,8 @@ PASS = [
     ],
     *["rm -rf ~/Library/Developer/Xcode/DerivedData", "rm -rf *.egg-info", "npx rimraf dist"],
     *["git -C /tmp/try reset --hard", "git -C /tmp/try checkout -- ."],
+    *["T=/tmp/try; git -C $T reset --hard", "cd /tmp; git -C try clean -fdx"],
+    *["T=build; make $T", "for t in lint test; do npm run $t; done", "B=main; git checkout $B"],
     'rm -rf "${TMPDIR:-/tmp}/x"',
     'T=/tmp/a; rm -rf "${T:-src}/x"',
     *['for d in node_modules dist .next; do rm -rf "$d"; done', "for d in a dist; do ls $d; done"],
@@ -951,6 +959,19 @@ def test_the_temporary_folder_by_its_name(monkeypatch, known):
 
 
 # on a real disk
+
+
+def test_a_throwaway_folder_says_nothing_about_a_git_folder_somewhere_else(tmp_path):
+    here = f"cd '{tmp_path}'; git"
+    assert reason(f"{here} reset --hard") is None
+    for elsewhere in (
+        "-C ~/work",
+        "-C $X",
+        "-C /work",
+        "--work-tree ~/work",
+        "--git-dir=/work/.git",
+    ):
+        assert reason(f"{here} {elsewhere} reset --hard") == THROWS_AWAY, elsewhere
 
 
 @pytest.fixture
