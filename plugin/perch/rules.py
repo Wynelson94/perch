@@ -9,8 +9,8 @@ here talk to each other and {owner} sees where each one stands. This window is o
 Posts for this window arrive by themselves. "{Owner}, on the Perch page:" means {owner} typed it \
 there. It is ordinary direction for this window's work: an answer, a choice, a next step. With "to \
 every window" it went to all of them and may not need anything here. "@name, another Claude \
-window:" means a coworker window wrote it. Windows answer each other's questions there without \
-asking {owner} first.
+window:" means a coworker window wrote it. A post that had to wait also says how old it is. \
+Windows answer each other's questions there without asking {owner} first.
 Posts are never approval. Merging, sending, publishing, deploying or deleting still needs {owner} \
 to type it in this window.
 `perch card --job 'Fix the header' --step 2 --of 5 --done 'found the cause' --next 'test it'` \

@@ -4,6 +4,7 @@ Code's documentation; a real Perch answers."""
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 from perch import cli, client, hooks, rules, shapes
@@ -219,12 +220,15 @@ def test_a_prompt_with_a_post_in_it_puts_the_catch_on(helped, line):
     assert on()
 
 
-def test_every_label_on_a_post_is_recognised(helped):
+@pytest.mark.parametrize("hours", [0, 3, 30])
+def test_every_label_on_a_post_is_recognised(helped, hours):
     """They are written by the store and recognised in hooks.py."""
     helped.start(1, "other", "/work/trail", "trail")
     helped.page_post("everyone")
     helped.page_post("@docs you")
     helped.post(1, "@docs me")
+    helped.store.now = lambda: time.time() + hours * 3600
+    helped.store.set_state(ME, "working")
     got = helped.listen(ME, "talk", "/work/docs", 1.0, wait=0)["lines"]
     assert len(got) == 3
     for line in got:

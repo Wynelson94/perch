@@ -25,7 +25,9 @@ _AUTOMATIC = re.compile(
     r"\s*(<(?!ide_|pasted_content)[a-z][\w-]*[\s>]|\[Cross-session "
     r"|Another Claude session sent a message|\[Artifact comment sent to Claude\])"
 )
-_POST = re.compile(r", (on the Perch page(, to every window)?|another Claude window):")
+_POST = re.compile(
+    r", (on the Perch page(, to every window)?|another Claude window)(, \d+ \w+ ago)?:"
+)
 _HELPER = re.compile(r'[\\/]perch"? listen$')  # as in monitors.json
 _NO_AGENTS = ("shell", "monitor", "MCP task", "cloud session")  # they ask nothing in the window
 

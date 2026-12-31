@@ -26,6 +26,8 @@ A_MOMENT = 40  # seconds that a hook may take to report after a window started o
 A_BREATH = 2  # seconds in which the last reports of a turn come in after its end
 PORTION = 7_000  # characters at once; Claude Code puts hook output over 10,000 into a file
 WAKES_PER_HOUR = 10
+WAKES_FOR = 2 * 3600  # seconds; an older post waits for the window's next turn
+A_WHILE = 300  # seconds after which a post says how old it is
 PAIR_POSTS, PAIR_SECONDS = 6, 10 * 60
 CARD_LIMITS = {"job": 120, "done": 400, "next": 200}
 PROMPTS = ("box", "plan", "permission")
@@ -43,7 +45,7 @@ EMOJI = """🐦 🦉 🦆 🦅 🦢 🦜 🐧 🐤 🦩 🦚 🐝 🦋 🐢 🐙
 
 OWNER_PICTURE = "🙂"  # on the page
 NOT_NAMES = (*EVERYONE, "owner", "the-owner", "you", "perch", "claude", "system")
-_LABEL = r"(?:on the perch page(?:, to every window)?|another claude window)\s*"
+_LABEL = r"(?:on the perch page(?:, to every window)?|another claude window)(?:, \d+ \w+ ago)?\s*"
 _FORGED = re.compile(rf"{_LABEL}[:;>|=~\u2192]|,\s*{_LABEL}[\u2010-\u2015-]")
 _FLAG = re.compile("[\U0001f1e6-\U0001f1ff]{2}")
 _LETTERS = re.compile("[\u2460-\u24ff\U0001f100-\U0001f1ff]")  # in a circle or a box
@@ -62,6 +64,7 @@ CREATE TABLE windows (
     job TEXT, step INTEGER, total INTEGER, done TEXT, next TEXT, card_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX open_windows ON windows (pid) WHERE closed_at IS NULL;
+CREATE TABLE talks (session TEXT NOT NULL, win INTEGER NOT NULL, PRIMARY KEY (session, win));
 CREATE TABLE posts (
     id INTEGER PRIMARY KEY, at REAL NOT NULL, win INTEGER, name TEXT, emoji TEXT,
     text TEXT NOT NULL, once TEXT
@@ -183,7 +186,11 @@ class Store:
             row = self._row(pid)
             other_talk = source == "resume" and row is not None and row["session"] != session
             private = bool(other_talk and row is not None and row["private"]) or bool(
-                self._one("SELECT 1 FROM windows WHERE session = ? AND private", session)
+                self._one(
+                    "SELECT 1 FROM windows WHERE private"
+                    " AND id IN (SELECT win FROM talks WHERE session = ?)",
+                    session,
+                )
             )
             if source == "fork":  # nothing says which window was forked, so its folder has to do
                 private = private or bool(
@@ -196,7 +203,7 @@ class Store:
             if row is not None and (source == "startup" or other_talk):
                 self._close(row)
                 row = None
-            if row is None and source == "resume":
+            if row is None and source in ("resume", "listen"):  # the helper can be faster
                 row = self._reopen(pid, session)
             if row is None:
                 given = words.slug(title or "")
@@ -214,6 +221,7 @@ class Store:
                     "UPDATE windows SET session = ?, folder = ? WHERE id = ?", session, folder, win
                 )
                 self._retitle(row, title)
+            self._run("INSERT OR REPLACE INTO talks VALUES (?, ?)", session, win)
             if private:
                 self._run("UPDATE windows SET private = 1 WHERE id = ?", win)
             if source != "listen":  # a hook reported it
@@ -313,10 +321,11 @@ class Store:
                 self._set(row, away=int(left))
 
     def set_private(self, window_id: int, on: bool) -> None:
-        with self._change():  # on every card of this talk, or an older one would bring it back
+        """On every card of its talks, or an older one would bring it back."""
+        with self._change():
             self._run(
-                "UPDATE windows SET private = ?"
-                " WHERE session = (SELECT session FROM windows WHERE id = ?)",
+                "UPDATE windows SET private = ? WHERE id IN (SELECT win FROM talks"
+                " WHERE session IN (SELECT session FROM talks WHERE win = ?))",
                 *(int(on), window_id),
             )
 
@@ -335,8 +344,10 @@ class Store:
         new: dict[str, Any] = {}
         for field, text in texts.items():
             if text is not None:
-                _no_secrets(words.clean(text))
-                new[field] = _cut(words.clean(text), CARD_LIMITS[field])
+                text = words.clean(text)
+                _no_secrets(text)
+                _no_labels(text)
+                new[field] = _cut(text, CARD_LIMITS[field])
         new.update({k: v for k, v in (("step", step), ("total", total)) if v is not None})
         with self._change():
             row = self._here(pid)
@@ -369,8 +380,8 @@ class Store:
         _no_secrets(text)
         with self._change():
             sender = None if pid is None else self._poster(pid)
-            if sender and _FORGED.search(_plain(text)):
-                raise Refused("That copies a label Perch puts on other people's posts. Reword it.")
+            if sender:
+                _no_labels(text)
             there = self._one(
                 "SELECT id FROM posts WHERE once = ? AND win IS ?",
                 *(once, sender["id"] if sender else None),
@@ -425,9 +436,10 @@ class Store:
                 self._run("INSERT INTO reactions VALUES (?, ?, ?)", post_id, who, emoji)
 
     def take(self, pid: int) -> list[str]:
-        """Lines this window may get now. An idle one is only woken by a post that may wake it.
-        Without its hooks it gets nothing, because the safety catch is one of them: after each
-        delivery one has to be heard from first. Claude Code reports every post it takes in."""
+        """Lines this window may get now. An idle one is only woken by a post that may wake it, and
+        not by an old one: a window can come back after weeks. Without its hooks it gets nothing,
+        because the safety catch is one of them: after each delivery one has to be heard from
+        first. Claude Code reports every post it takes in."""
         with self._change():
             row = self._row(pid)
             if row is None or row["away"] or not row["hooks"] or row["sent_at"]:
@@ -441,7 +453,7 @@ class Store:
                 return []
             batch = self._one("SELECT coalesce(max(batch), 0) + 1 FROM deliveries")[0]
             if row["state"] != "working":
-                reasons = {w["wakes"] for w in waiting}
+                reasons = {w["wakes"] for w in waiting if self.now() - w["at"] < WAKES_FOR}
                 if "always" not in reasons:
                     if "limited" not in reasons or not self._may_wake(row):
                         return []
@@ -751,15 +763,17 @@ class Store:
         )
 
     def _reopen(self, pid: int, session: str) -> Row | None:
+        """The last card of this talk, also of one that `/clear` or `/branch` ended there."""
         row = self._one(
-            "SELECT * FROM windows WHERE session = ? AND closed_at IS NOT NULL ORDER BY id DESC",
+            "SELECT w.* FROM windows w JOIN talks t ON t.win = w.id"
+            " WHERE t.session = ? AND w.closed_at IS NOT NULL ORDER BY t.rowid DESC",
             session,
         )
         if row is None:
             return None
         name, emoji = self._free_name(row["name"]), self._free_emoji(row["emoji"])
         now = {"state_at": self.now(), "heard_at": self.now()}
-        self._set(row, pid=pid, closed_at=None, told=0, **now)
+        self._set(row, pid=pid, closed_at=None, told=0, hooks=0, sent_at=0, **now)
         self._call(row, name, emoji)
         self._run(
             "UPDATE deliveries SET state = 'waiting' WHERE win = ? AND state = 'missed'", row["id"]
@@ -798,10 +812,12 @@ class Store:
         return bool(names) and not set(names) & set(EVERYONE)
 
     def _label(self, post: Row) -> str:
+        age = self.now() - post["at"]
+        when = f", {words.ago(age)}" if age >= A_WHILE else ""
         if post["win"] is not None:
-            return f"@{post['name']}, another Claude window:"
+            return f"@{post['name']}, another Claude window{when}:"
         everyone = "" if post["wakes"] == "always" else ", to every window"
-        return f"{self._owner}, on the Perch page{everyone}:"
+        return f"{self._owner}, on the Perch page{everyone}{when}:"
 
     # limits
 
@@ -958,6 +974,11 @@ def _no_secrets(text: str) -> None:
     kind = find_secret(text)
     if kind:
         raise Refused(f"That looks like it contains {kind}. Nothing was posted or kept.")
+
+
+def _no_labels(text: str) -> None:
+    if _FORGED.search(_plain(text)):
+        raise Refused("That copies a label Perch puts on other people's posts. Reword it.")
 
 
 def _plain(text: str) -> str:

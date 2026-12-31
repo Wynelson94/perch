@@ -278,7 +278,7 @@ def test_a_post_in_a_turn_is_the_last_one_until_the_window_is_heard_from(feed, c
     assert feed.state()["windows"][0]["posts"] == "never"
     assert "lines" not in listen(feed)
     feed.turn(ME, "session", None)
-    assert listen(feed)["lines"] == ["Sam, on the Perch page: @docs two"]
+    assert listen(feed)["lines"] == ["Sam, on the Perch page, 20 min ago: @docs two"]
 
 
 def test_a_clock_that_is_set_back_holds_up_no_posts(feed, clock):
@@ -397,6 +397,19 @@ def test_a_window_that_ended_is_not_brought_back_by_its_helper(feed):
     feed.end(ME)
     assert listen(feed) == {} and names(feed) == []
     start(feed, title="docs")
+    assert names(feed) == ["docs"]
+
+
+@pytest.mark.parametrize("first", ["the hook", "the helper", "a prompt"])
+def test_a_crashed_window_gets_its_card_back_when_its_talk_goes_on(feed, dead_pid, first):
+    start(feed, pid=dead_pid, title="docs")  # nobody noticed yet that it is gone
+    talk = f"session-{dead_pid}", "/work/folder"
+    if first == "the hook":
+        feed.start(ME, *talk, None, "resume")
+    elif first == "the helper":
+        feed.listen(ME, *talk, 1.0, wait=0)
+    else:
+        feed.turn(ME, talk[0], cwd=talk[1])
     assert names(feed) == ["docs"]
 
 

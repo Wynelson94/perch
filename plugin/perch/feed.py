@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, rules, system
+from . import __version__, rules, system, words
 from .home import home, remove
 from .store import ALL_AGENTS, FROM_HOOKS, PROMPTS, WINDOW_KINDS, Refused, Store
 
@@ -63,9 +63,7 @@ class Feed:
     ) -> Reply:
         self._ended.discard(pid)
         self._joined[pid] = time.monotonic()
-        if source == "resume":
-            self.sweep()  # a crashed window's card can then come back
-        window = self.store.start(pid, session, cwd, title, source)
+        window = self._join(pid, session, cwd, title, source)
         if source == "clear":  # the questions went with the chat
             self.store.clear_asks(pid, WINDOW_KINDS)
         self._touch()
@@ -81,6 +79,11 @@ class Feed:
             )
         return reply
 
+    def _join(self, pid: int, session: str, cwd: str, title: str | None, source: str) -> Reply:
+        if source in ("resume", "listen"):
+            self.sweep()  # the card of a window that crashed can then come back
+        return self.store.start(pid, session, cwd, title, source)
+
     def turn(
         self,
         pid: int,
@@ -91,7 +94,7 @@ class Feed:
         typed: bool = False,
     ) -> Reply:
         """A prompt was sent. Rules and posts go back only if nothing else delivers them."""
-        window = self.store.window(pid) or self.store.start(pid, session, cwd, title, "listen")
+        window = self.store.window(pid) or self._join(pid, session, cwd, title, "listen")
         if window["left"]:
             return {}
         self.store.retitle(pid, title)
@@ -195,7 +198,7 @@ class Feed:
         news = started > newest or not self._listening(pid)
         self._helpers[pid] = (started, time.monotonic())
         if pid not in self._ended and self.store.window(pid) is None:
-            self.store.start(pid, session, cwd, None, "listen")
+            self._join(pid, session, cwd, None, "listen")
             news = True
         if news:
             self._touch()
@@ -326,7 +329,8 @@ class Feed:
         for p in posts:
             who = f"{p['name']}, on the page" if p["owner"] else f"@{p['name']} {p['emoji']}"
             liked = "".join(f" [{r['emoji']} {r['count']}]" for r in p["reactions"])
-            out.append(f"#{p['id']} {who}, {self._ago(p['at'])}: {p['text']}{liked}")
+            when = words.ago(self.store.now() - p["at"])
+            out.append(f"#{p['id']} {who}, {when}: {p['text']}{liked}")
         return {"text": "\n".join(out)}
 
     def status(self) -> Reply:
@@ -426,14 +430,6 @@ class Feed:
 
     def _rules(self, window: dict[str, Any]) -> str:
         return rules.text(self.store.owner, window["name"], window["emoji"], window["named"])
-
-    def _ago(self, at: float) -> str:
-        minutes = int((self.store.now() - at) // 60)
-        if minutes < 1:
-            return "just now"
-        if minutes < 60:
-            return f"{minutes} min ago"
-        return f"{minutes // 60} h ago" if minutes < 1440 else f"{minutes // 1440} days ago"
 
 
 def _left_over(file: Path) -> bool:
