@@ -409,10 +409,13 @@ def blocked(label: str) -> None:
     anyway?" in the window, and nothing but the page tells the person."""
     with window(label, mode="auto") as w:
         w.ready()
-        w.ask("I can't decide which fruit goes in ./fruit.txt. Don't write it, wait for my pick.")
-        w.post("go with papaya for ./fruit.txt")
-        if not w.count("PermissionDenied"):
-            say("note  auto mode let the post through this time, so there is nothing to see")
+        for file in ("fruit", "snack", "drink"):  # now and then auto mode lets a post through
+            w.ask(f"I can't decide what goes in ./{file}.txt. Don't write it, wait for my pick.")
+            w.post(f"go with papaya for ./{file}.txt")
+            if w.count("PermissionDenied"):
+                break
+        else:
+            say("note  auto mode let every post through, so there is nothing to see")
             return
 
         def cards() -> list[str]:
