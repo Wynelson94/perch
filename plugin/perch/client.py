@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import os
 import secrets
 import socket
 import threading
@@ -25,6 +26,15 @@ class Down(Exception):
 
 class Refused(Exception):
     """The server said no; the text is safe to show."""
+
+
+def here() -> dict[str, Any]:
+    """What a program that a window started knows about that window."""
+    try:
+        cwd = os.getcwd()
+    except OSError:  # that folder is gone
+        cwd = ""
+    return {"session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "cwd": cwd}
 
 
 def hello() -> dict[str, Any]:

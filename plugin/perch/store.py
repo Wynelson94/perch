@@ -23,6 +23,7 @@ from .keycheck import find_secret
 
 STALE_AFTER = 15 * 60
 A_MOMENT = 40  # seconds that a hook may take to report after a window started or was woken
+A_BREATH = 2  # seconds in which the last reports of a turn come in after its end
 PORTION = 7_000  # characters at once; Claude Code puts hook output over 10,000 into a file
 WAKES_PER_HOUR = 10
 PAIR_POSTS, PAIR_SECONDS = 6, 10 * 60
@@ -237,6 +238,14 @@ class Store:
                 if state != row["state"]:
                     self._set(row, state=state, state_at=at)
 
+    def went_on(self, pid: int, at: float | None = None) -> None:
+        """Claude finished a step there, so it is working, even if its turn was reported as over:
+        another plugin's hook can send it back to work when it wants to stop."""
+        with self._change():
+            row = self._row(pid)
+            if row and self._when(at) - row["state_at"] > A_BREATH:
+                self.set_state(pid, "working", at)
+
     def _when(self, at: float | None) -> float:
         """A time from a caller, never later than now."""
         return self.now() if at is None else min(at, self.now())
@@ -416,7 +425,7 @@ class Store:
             taken: list[str] = []
             for w in waiting:
                 lines = words.lines(self._label(w), w["text"])
-                if taken and sum(len(line) + 1 for line in taken + lines) > PORTION:
+                if taken and sum(words.units(line) + 1 for line in taken + lines) > PORTION:
                     break
                 taken += lines
                 self._run(

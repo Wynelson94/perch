@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 import pytest
+from live import launched
 
 # Even something that outlives its test must not fall back to the real data folder.
 os.environ["PERCH_HOME"] = tempfile.mkdtemp(prefix="perch-tests-")
@@ -82,3 +83,10 @@ def dead_pid() -> int:
     child = subprocess.Popen([sys.executable, "-c", ""])
     child.wait()
     return child.pid
+
+
+@pytest.fixture
+def running(perch_home):
+    """Perch, answering on this test's own port."""
+    with launched() as perch:
+        yield perch

@@ -12,7 +12,7 @@ import webbrowser
 from pathlib import Path
 from typing import IO, Any
 
-from .home import home
+from .home import home, open_log
 
 CONNECTIONS = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # Linux only
 
@@ -101,11 +101,10 @@ def start_server() -> None:
     -S keep out code that isn't Python's or Perch's, such as a project's own json.py."""
     forget_ended()
     main = Path(__file__).resolve().parent.parent / "main.py"
-    command = [sys.executable, "-E", "-s", "-S", "-X", "utf8", str(main), "serve"]
+    cache = ["-X", f"pycache_prefix={sys.pycache_prefix}"] if sys.pycache_prefix else []
+    command = [sys.executable, "-E", "-s", "-S", "-X", "utf8", *cache, str(main), "serve"]
     options: dict[str, Any] = {"stdin": subprocess.DEVNULL, "cwd": str(home())}
-    log = home() / "server.log"
-    mode = os.O_CREAT | os.O_WRONLY | (os.O_APPEND if _small(log) else os.O_TRUNC)
-    with open(os.open(log, mode, 0o600), "ab") as out:
+    with open_log("server.log") as out:
         options.update(stdout=out, stderr=out)
         if sys.platform == "win32":
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -122,10 +121,6 @@ def start_server() -> None:
 def forget_ended() -> None:
     """Let go of servers that have ended. The system keeps a trace of each until then."""
     _started[:] = [child for child in _started if child.poll() is None]
-
-
-def _small(path: Path) -> bool:
-    return not path.exists() or path.stat().st_size < 1_000_000
 
 
 def app_window_command(url: str) -> list[str] | None:

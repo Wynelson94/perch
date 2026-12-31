@@ -58,6 +58,7 @@ def test_the_person_is_told_how_to_open_the_page_only_when_it_is_closed(feed):
     assert "perch open" in start(feed)["note"]
     with feed.page():
         assert "note" not in start(feed)
+    assert "note" not in start(feed, source="compact")  # in the middle of work
 
 
 def test_waiting_posts_come_with_the_prompt_only_when_no_helper_listens(feed):

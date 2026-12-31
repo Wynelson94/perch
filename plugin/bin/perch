@@ -1,0 +1,123 @@
+#!/bin/sh
+# Finds Python 3.9 or newer and runs Perch with it. Claude Code comes here before every command and
+# after every step of a window, so whatever usually happens is decided before any program starts.
+
+data=${PERCH_HOME:-$HOME/.perch}
+pythons='python3 python'
+if [ "$OS" = Windows_NT ]; then # Git Bash
+  data=${PERCH_HOME:-$USERPROFILE/.perch} # its own $HOME can be another folder
+  pythons='py python python3' # the last two may only offer to install one
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' # or it turns "/x" into a Windows path
+fi
+run=$data/run/$CLAUDE_PID
+
+case $1 in
+  catch | moved | hook | listen)
+    case $CLAUDE_CODE_ENTRYPOINT in
+      sdk*) exit 0 ;; # a program runs this Claude, there is no window
+    esac
+    [ -n "$CLAUDE_PID" ] || [ "$1" = listen ] || exit 0
+    ;;
+esac
+
+case $1 in
+  catch) # is a post in this window?
+    [ -e "$run.posts" ] || exit 0
+    input=$(cat)
+    case $input in
+      *'"agent_id"'*) ;; # a subagent can go on with what a post asked for while someone types
+      *) [ -e "$run.catch" ] || exit 0 ;;
+    esac
+    ;;
+  moved) # is a card open, or a turn running that nobody reported?
+    set -- moved "$run.asking"*
+    [ -e "$2" ] || [ ! -e "$run.turn" ] || exit 0
+    set -- moved
+    ;;
+esac
+
+main=${0%/*}/../main.py
+[ "$OS" = Windows_NT ] && main=$(cygpath -w "$main")
+
+# try PYTHON WORDS...: run Perch with this Python. -E, -s and -S keep out code that is neither
+# Python's nor Perch's.
+try() {
+  python=$1
+  shift
+  found=$(command -v "$python") || return 127
+  set -- -E -s -S -X utf8 "$main" "$@"
+  if [ "$python" = py ]; then
+    set -- -3 "$@"
+  elif [ "$found" = /usr/bin/python3 ] && [ -x /usr/bin/xcode-select ]; then
+    # Apple's. Without the developer tools it only opens a window that offers them. And -E hides
+    # from it where its compiled files are, which makes every start four times slower.
+    /usr/bin/xcode-select -p >/dev/null 2>&1 || return 127
+    set -- -X "pycache_prefix=$HOME/Library/Caches/com.apple.python" "$@"
+  fi
+  $instead "$python" "$@"
+}
+instead=
+
+# perch WORDS...: the same with the first Python that works. Perch itself ends with 0 or 1, and
+# more than 128 means that someone stopped it. Anything else: too old, or not really a Python.
+perch() {
+  for python in $pythons; do
+    said=$(try "$python" "$@")
+    code=$?
+    if [ $code -le 1 ] || [ $code -gt 128 ]; then
+      [ -z "$said" ] || printf '%s\n' "$said"
+      return $code
+    fi
+  done
+  return 2
+}
+
+case $1 in
+  catch)
+    answer=$(printf '%s\n' "$input" | perch catch 2>/dev/null)
+    case $answer in
+      ok) ;;
+      '{'*) printf '%s\n' "$answer" ;;
+      *) # nobody checked it, so it needs a yes, and where no one is asked it is a no
+        say=ask
+        case $input in
+          *'"permission_mode"'*'"bypassPermissions"'* | *'"permission_mode"'*'"dontAsk"'*) say=deny ;;
+        esac
+        printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "%s", "permissionDecisionReason": "%s"}}\n' \
+          $say 'Posts from the Perch page are in this chat, and Perch could not check this call. A post can not approve it, only the person at this window can.'
+        ;;
+    esac
+    exit 0
+    ;;
+  moved | hook)
+    answer=$(perch "$1" 2>/dev/null)
+    case $? in
+      0) [ -z "$answer" ] || printf '%s\n' "$answer" ;;
+      2) # no Python read the input yet
+        case $(cat) in
+          *'"SessionStart"'*) echo '{"systemMessage": "Perch needs Python 3.9 or newer."}' ;;
+        esac
+        ;;
+    esac
+    exit 0
+    ;;
+  listen)
+    for python in $pythons; do
+      if try "$python" help >/dev/null 2>&1; then
+        instead=exec
+        try "$python" listen
+      fi
+    done
+    # When a helper ends, Claude Code starts a turn. So it stays, and does nothing.
+    [ "$OS" = Windows_NT ] && exec sleep infinity
+    while kill -0 "$CLAUDE_PID" 2>/dev/null; do sleep 5; done
+    exit 0
+    ;;
+  *)
+    perch "$@"
+    code=$?
+    [ $code = 2 ] || exit $code
+    echo 'Perch needs Python 3.9 or newer.' >&2
+    exit 1
+    ;;
+esac

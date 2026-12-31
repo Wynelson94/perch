@@ -17,35 +17,12 @@ import threading
 import time
 
 import pytest
+from live import launch, launched
 from perch import client, home, server
 from perch.store import Store
 
 ME = os.getpid()
 START = {"pid": ME, "session": "talk", "cwd": "/work/docs", "title": "docs", "source": "startup"}
-
-
-def launch(**options):
-    perch = server.Perch(**options)
-    thread = threading.Thread(target=perch.run, daemon=True)  # a failed test must not hang the rest
-    thread.start()
-    return perch, thread
-
-
-@contextlib.contextmanager
-def launched(**options):
-    perch, thread = launch(**options)
-    try:
-        yield perch
-    finally:
-        perch.stop()
-        thread.join(5)
-    assert not thread.is_alive()
-
-
-@pytest.fixture
-def running():
-    with launched() as perch:
-        yield perch
 
 
 def ask(port, method, path, body=None, **headers):

@@ -57,6 +57,23 @@ def test_a_subagent_and_its_window_clear_only_their_own_cards(feed, clock):
     assert cards(feed) == [("permission", "three")]
 
 
+def test_a_window_that_goes_on_after_its_turn_ended_is_working_again(feed, clock):
+    """Another plugin can send Claude back to work just when it wants to stop."""
+    turn(feed)
+    clock.tick(5)
+    feed.rest(ME)
+    clock.tick(1)
+    feed.moved(ME)  # Esc in the middle of a command: this one belongs to the turn that ended
+    assert window(feed)["state"] == "idle"
+    clock.tick(5)
+    feed.moved(ME, agent=SUB)  # a subagent in the background
+    assert window(feed)["state"] == "idle"
+    feed.moved(ME, at=clock() - 6)  # a report from before the end that took its time
+    assert window(feed)["state"] == "idle"
+    feed.moved(ME)
+    assert window(feed)["state"] == "working"
+
+
 def test_a_subagent_in_the_background_still_waits_when_its_window_rests(feed, clock):
     turn(feed)
     feed.asks(ME, "permission", "two", agent=SUB)

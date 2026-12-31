@@ -110,6 +110,20 @@ def test_when_nobody_can_tell_whose_it_is_the_code_alone_decides(monkeypatch, tr
     assert system.same_account(50000, 47717)
 
 
+@pytest.mark.parametrize("prefix", [None, "/x y/cache"])
+def test_the_server_uses_the_same_compiled_files(monkeypatch, prefix):
+    """Apple's Python keeps them in a folder that -E hides from it, so bin/perch names it."""
+    started = []
+    monkeypatch.setattr(system.sys, "pycache_prefix", prefix)
+    monkeypatch.setattr(system.subprocess, "Popen", lambda command, **more: started.append(command))
+    monkeypatch.setattr(system, "_started", [])
+    system.start_server()
+    ((python, *flags, main, serve),) = started
+    assert python == sys.executable and main.endswith("main.py") and serve == "serve"
+    assert flags[:5] == ["-E", "-s", "-S", "-X", "utf8"]
+    assert flags[5:] == (["-X", f"pycache_prefix={prefix}"] if prefix else [])
+
+
 def test_os_kill_is_used_in_one_place_only():
     """On Windows os.kill(pid, 0) ends the process instead of checking it."""
     users = {

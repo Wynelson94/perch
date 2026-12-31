@@ -1,4 +1,4 @@
-"""Where Perch keeps its data, and the key of the windows.
+"""Where Perch keeps its data and its logs, and the key of the windows.
 
 That key is a random value in a file only this account can read. The page has another one, which the
 server makes up each time it starts and keeps in memory only.
@@ -12,6 +12,7 @@ import os
 import secrets
 import time
 from pathlib import Path
+from typing import IO
 
 
 def home() -> Path:
@@ -21,8 +22,10 @@ def home() -> Path:
 
 
 def run_file(pid: int, kind: str) -> Path:
-    """A small marker for one window. `posts`: post text has entered it. `catch`: the safety
-    catch is on. `asking`: a permission prompt is open."""
+    """A small file about one window. `posts`: post text has entered it. `catch`: the safety catch
+    is on. `turn`: a turn is running. `asking`, or `asking.` and the name of a subagent: it waits
+    for an answer. `crons`: fingerprints of its scheduled prompts. After an update a window can
+    have parts of the old and the new version for a while, so these names keep their meaning."""
     folder = home() / "run"
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder / f"{pid}.{kind}"
@@ -69,3 +72,28 @@ def proof(key: str, nonce: str, client: int, server: int) -> str:
     """What the server answers to show it knows the key without sending it. The two ends of the
     connection are part of it, so a stranger in the middle can't pass on a proof made for them."""
     return sign(key, f"hello:{nonce}:{client}:{server}".encode())
+
+
+def open_log(name: str) -> IO[bytes]:
+    """To write at the end. It starts anew when it has grown past a megabyte."""
+    path = home() / name
+    small = not path.exists() or path.stat().st_size < 1_000_000
+    mode = os.O_CREAT | os.O_WRONLY | (os.O_APPEND if small else os.O_TRUNC)
+    return open(os.open(path, mode, 0o600), "ab")
+
+
+def fault(error: BaseException) -> str:
+    """The kind of an error and its place, never what it was about."""
+    place = error.__traceback__
+    while place and place.tb_next:
+        place = place.tb_next
+    where = f"{Path(place.tb_frame.f_code.co_filename).name}:{place.tb_lineno}" if place else ""
+    return f"{time.strftime('%Y-%m-%d %H:%M:%S')} {type(error).__name__} {where}"
+
+
+def log(error: BaseException) -> None:
+    try:
+        with open_log("hooks.log") as file:
+            file.write(f"{fault(error)}\n".encode())
+    except OSError:
+        pass  # a full disk; there is nobody to tell

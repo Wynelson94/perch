@@ -72,7 +72,7 @@ class Feed:
             return {}
         self.store.set_told(pid)
         reply = {"rules": self._rules(window)}
-        if not self._pages:
+        if not self._pages and source != "compact":  # that comes in the middle of work
             reply["note"] = (
                 f"Perch: this window is @{window['name']} {window['emoji']}. "
                 "To see the page, type ! perch open"
@@ -134,6 +134,8 @@ class Feed:
     def moved(self, pid: int, at: float | None = None, agent: str = "") -> Reply:
         """The window went on, or one of its subagents did, so nobody waits there any more."""
         self._went_on(pid, at, agent)
+        if not agent:
+            self.store.went_on(pid, at)
         self.store.clear_asks(pid, at=at, agent=agent)
         self._touch()
         return {}

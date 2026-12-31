@@ -143,15 +143,9 @@ class Perch(ThreadingHTTPServer):
         self.server_name, self.server_port = ADDRESS, self.server_address[1]
 
     def handle_error(self, request: Any, client_address: Any) -> None:
-        """Name the kind of problem and the place, never what was in the request."""
         error = sys.exc_info()[1]
-        if isinstance(error, (ConnectionError, TimeoutError, socket.timeout)):
-            return
-        place = error.__traceback__ if error else None
-        while place and place.tb_next:
-            place = place.tb_next
-        where = f"{Path(place.tb_frame.f_code.co_filename).name}:{place.tb_lineno}" if place else ""
-        print(time.strftime("%Y-%m-%d %H:%M:%S"), type(error).__name__, where, file=sys.stderr)
+        if error and not isinstance(error, (ConnectionError, TimeoutError, socket.timeout)):
+            print(home.fault(error), file=sys.stderr)
 
     def run(self) -> None:
         threading.Thread(target=self._look_after, daemon=True).start()

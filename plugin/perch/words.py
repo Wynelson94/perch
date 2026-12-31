@@ -60,7 +60,8 @@ def mentions(text: str) -> list[str]:
     return list(dict.fromkeys(m.lower() for m in _MENTION.findall(text)))
 
 
-def _units(text: str) -> int:
+def units(text: str) -> int:
+    """The length as Claude Code counts it: most emoji are two."""
     return len(text.encode("utf-16-le")) // 2
 
 
@@ -68,7 +69,7 @@ def _fit(word: str, room: int) -> int:
     """How many characters of `word` fit in `room`."""
     used = 0
     for i, ch in enumerate(word):
-        used += _units(ch)
+        used += units(ch)
         if used > room:
             return i
     return len(word)
@@ -79,9 +80,9 @@ def lines(label: str, text: str) -> list[str]:
     can never look like a new label."""
     out, line = [], label
     for word in text.split(" "):
-        while _units(line) + 1 + _units(word) > LINE_MAX:
-            if _units(word) > LINE_MAX - 2:  # too long for any line: fill this one
-                n = _fit(word, LINE_MAX - _units(line) - 1)
+        while units(line) + 1 + units(word) > LINE_MAX:
+            if units(word) > LINE_MAX - 2:  # too long for any line: fill this one
+                n = _fit(word, LINE_MAX - units(line) - 1)
                 if n:
                     line, word = f"{line} {word[:n]}", word[n:]
             out.append(line)
