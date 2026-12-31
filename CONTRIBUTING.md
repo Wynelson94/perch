@@ -28,7 +28,7 @@ pytest
 pytest tests/page_check.py
 ```
 
-The last one tests the page in an invisible Chrome or Chromium, on a Mac or on Linux. Without Chrome it's skipped, and so are the PowerShell tests without PowerShell. On Windows the tests need Git for Windows. If you have Python 3.9, run them there too. It's the oldest one Perch supports.
+The last one tests the page in an invisible Chrome or Chromium, on a Mac or on Linux. Without Chrome it's skipped, and so are the PowerShell tests without PowerShell. On a Mac with Xcode's command line tools, `PERCH_BROWSER=webkit pytest tests/page_check.py` runs it in Safari's engine instead, and Safari itself never opens. On Windows the tests need Git for Windows. If you have Python 3.9, run them there too. It's the oldest one Perch supports.
 
 When you change what windows are told, or what Perch does with what they report, try it in real windows too. `python3 tests/real_windows.py FOLDER` opens several at once, plays the person at the keyboard and on the page, and says what passed. It runs on a Mac and on Linux, needs `pip install pyte` and a folder that Claude Code trusts, and uses your Claude plan.
 

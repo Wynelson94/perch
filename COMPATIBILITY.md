@@ -7,7 +7,7 @@
 | Claude Code | 2.1.335 or newer. Older versions don't tell Perch when you stop a window with Esc, and don't let it check the commands that a skill runs by itself. |
 | Python | 3.9 or newer. Nothing else to install. |
 | On Windows | [Git for Windows](https://git-scm.com/downloads/win), because Perch runs in its Git Bash. Without it Perch does nothing, and it blocks nothing. The safety catch starts Git Bash once before each command, so on a PC where that is slow, commands get slower too. |
-| A browser | Any current one should do. So far only Chrome and Chromium have been tried, by the automated tests. Chrome and Edge show the page in a window of its own, others in a tab. On Linux without a screen, as over ssh, `perch open` only prints the address. |
+| A browser | Any current one should do. The automated tests have tried Chrome, Chromium and Safari's engine, the WebKit of macOS 26.5.2. Alerts in the real Safari haven't been tried, because the tests only imitate that part. Chrome and Edge show the page in a window of its own, others in a tab. On Linux without a screen, as over ssh, `perch open` only prints the address. |
 
 ## Where it has been tried
 
