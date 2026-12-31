@@ -19,7 +19,7 @@ Everything is in `~/.perch`:
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
 | `run/` | Small marks for open windows, such as "the safety catch is on", and fingerprints of scheduled prompts. |
 
-A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title, and when a turn stops with an error it's the error.
+A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title or the first line, and when a turn stops with an error it's the error.
 
 It's plain text, not encrypted, and only your account can read it. The environment variable `PERCH_HOME` can put it somewhere else. On Windows, pick a folder that only you can read, because Perch doesn't lock it for you there. To throw it all away, close your Claude windows and delete the folder.
 
@@ -77,6 +77,8 @@ One of Perch's hooks lets a window run its everyday commands without a permissio
 - Two kinds of scheduled prompts count as typed once: the first repeat of a `/loop` whose first round ended with Esc or an API error, and a schedule that `--resume` brought back before you typed anything.
 
 **What answers before it:** other plugins, hooks or mods that approve commands by themselves.
+
+**When Perch's hooks are off.** The safety catch is one of them, so it goes when someone sets `disableAllHooks` or disables the plugin while a window is open. That window can still get its next post without it, and if it happened in the middle of a turn, every post. Closing the window ends that.
 
 ## What Perch can't protect you from
 

@@ -101,6 +101,7 @@ If several windows work on the same project, type `/perch:team`. It helps you se
 - **VS Code, the desktop app and background windows** show up on the page, but posts reach them only when you type something there.
 - **If Claude Code runs commands in a sandbox,** add `"perch *"` to `sandbox.excludedCommands` in its settings. Otherwise a window asks you before every Perch command.
 - **Haiku is more careful.** Right after `/clear` it sometimes asks you before it acts on a post. In my tests, Opus and Sonnet acted every time.
+- **Told a window to wait for you? Answer it there.** In auto mode, Claude Code doesn't let a post take back something you typed.
 - **If you already have a program called `perch`,** your windows will find that one first.
 - **Claude Code has a list of its own,** `claude agents`, for background sessions. Perch is for the windows you keep open, and gives them somewhere to talk.
 
