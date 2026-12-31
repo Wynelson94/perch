@@ -34,14 +34,20 @@ tern thrush toucan warbler avocet bittern bunting condor curlew dunnock siskin""
 EMOJI = """🐦 🦉 🦆 🦅 🦢 🦜 🐧 🐤 🦩 🦚 🐝 🦋 🐢 🐙 🦊 🐼 🐨 🦁 🐸 🐳 🦀 🐞 🦔 🦦 🦥 🐬 🦒 🐘 🦓 🐿
 🦎 🐌 🌵 🍄 🌻 🍀 🌈 ⭐ 🍉 🥝 🍋 🫐 🎈 🧩 🎸 🪁 🚲 ⛵""".split()
 
-_FORGED = re.compile(r"on the perch page\s*(?:,[^:]{0,30})?:|another claude window\s*:")
+NOT_NAMES = (*EVERYONE, "owner", "the-owner", "you", "perch", "claude", "system")
+_FORGED = re.compile(
+    r"(?:on the perch page(?:, to every window)?|another claude window)"
+    r"\s*[:;>|=~\u2010-\u2015\u2192-]"
+)
+_FLAG = re.compile("[\U0001f1e6-\U0001f1ff]{2}")
 
 _TABLES = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE windows (
     id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL, folder TEXT NOT NULL,
     title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL,
-    state TEXT NOT NULL, state_at REAL NOT NULL, told INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL, state_at REAL NOT NULL, heard_at REAL NOT NULL DEFAULT 0,
+    told INTEGER NOT NULL DEFAULT 0,
     private INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, closed_at REAL,
     job TEXT, step INTEGER, total INTEGER, done TEXT, next TEXT, card_at REAL NOT NULL DEFAULT 0
 );
@@ -78,14 +84,29 @@ class Store:
     def __init__(self, path: Path | str, now: Callable[[], float] = time.time) -> None:
         self.now = now
         self._lock = threading.RLock()
-        self._last_batch: dict[int, int] = {}
+        self._woken: dict[int, int] = {}  # window: the batch that woke it, until it arrives
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self._db.row_factory = Row
+        for attempt in range(100):
+            try:
+                self._open()
+                return
+            except sqlite3.OperationalError as e:
+                # Another process is opening it too. Some versions of SQLite don't wait here.
+                if "locked" not in str(e) or attempt == 99:
+                    raise
+                time.sleep(0.05)
+
+    def _open(self) -> None:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA synchronous = NORMAL")
-        if not self._one("PRAGMA user_version")[0]:
-            self._db.executescript("BEGIN;" + _TABLES + "COMMIT;")
+        with self._change():
+            if not self._one("PRAGMA user_version")[0]:
+                for statement in _TABLES.split(";"):
+                    self._db.execute(statement)
+            # posts that were on their way when the server stopped
+            self._run("UPDATE deliveries SET state = 'waiting' WHERE state = 'sent'")
 
     def close(self) -> None:
         with self._lock:
@@ -101,10 +122,10 @@ class Store:
 
     @owner.setter
     def owner(self, name: str) -> None:
+        _no_secrets(name)
         name = _cut(words.clean(name), 40)
         if not name:
             raise Refused("The name is empty.")
-        _no_secrets(name)
         with self._change():
             self._run("INSERT OR REPLACE INTO meta VALUES ('owner', ?)", name)
             for row in self._open_rows():
@@ -122,10 +143,14 @@ class Store:
     ) -> dict[str, Any]:
         """Join, or keep the card this window already has."""
         title = None if find_secret(title or "") else title
-        folder = _cut(words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1]), 60)
+        folder = words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1])
+        folder = "" if find_secret(folder) else _cut(folder, 60)
         with self._change():
             row = self._row(pid)
             other_talk = source == "resume" and row is not None and row["session"] != session
+            private = bool(other_talk and row is not None and row["private"]) or bool(
+                self._one("SELECT 1 FROM windows WHERE session = ? AND private", session)
+            )
             if row is not None and (source == "startup" or other_talk):
                 self._close(row)
                 row = None
@@ -145,6 +170,8 @@ class Store:
                     "UPDATE windows SET session = ?, folder = ? WHERE id = ?", session, folder, win
                 )
                 self._retitle(row, title)
+            if private:
+                self._run("UPDATE windows SET private = 1 WHERE id = ?", win)
             return self._public(self._one("SELECT * FROM windows WHERE id = ?", win))
 
     def window(self, pid: int) -> dict[str, Any] | None:
@@ -161,11 +188,19 @@ class Store:
 
     def set_state(self, pid: int, state: str, at: float | None = None) -> None:
         """Reports can arrive out of order, so an older one is ignored."""
-        at = self.now() if at is None else at
+        if state not in ("working", "idle"):
+            raise ValueError("unknown state")
+        at = self._when(at)
         with self._change():
             row = self._row(pid)
-            if row and at >= row["state_at"] and state != row["state"]:
-                self._set(row, state=state, state_at=at)
+            if row and at >= row["heard_at"]:
+                self._set(row, heard_at=at)
+                if state != row["state"]:
+                    self._set(row, state=state, state_at=at)
+
+    def _when(self, at: float | None) -> float:
+        """A time from a caller, never later than now."""
+        return self.now() if at is None else min(at, self.now())
 
     def retitle(self, pid: int, title: str | None) -> None:
         title = None if find_secret(title or "") else title
@@ -202,8 +237,9 @@ class Store:
         with self._change():
             row = self._row(pid)
             if row:
-                if left:
-                    self._quit_talks(row)
+                if left:  # a paused pair stays paused: leaving must not be a way out of it
+                    self._clear("win = ? AND kind != 'runaway'", row["id"])
+                    self._miss(row)
                 self._set(row, away=int(left))
 
     def set_private(self, window_id: int, on: bool) -> None:
@@ -250,7 +286,7 @@ class Store:
         _no_secrets(text)
         with self._change():
             sender = None if pid is None else self._poster(pid)
-            if sender and _FORGED.search(re.sub(f"[{words.JOINERS}]", "", text).casefold()):
+            if sender and _FORGED.search(_plain(text)):
                 raise Refused("That copies a label Perch puts on other people's posts. Reword it.")
             targets = self._targets(sender, words.mentions(text))
             named = bool(targets) and (sender is not None or self._names_a_window(text))
@@ -311,32 +347,48 @@ class Store:
                     if "limited" not in reasons or not self._may_wake(row):
                         return []
                     self._run("INSERT INTO wakes VALUES (?, ?)", batch, self.now())
-                self._set(row, state="working", state_at=self.now())
+                self._set(row, state="working", state_at=self.now(), heard_at=self.now())
+                self._woken[pid] = batch
             self._run(
-                "UPDATE deliveries SET state = 'given', batch = ?"
+                "UPDATE deliveries SET state = 'sent', batch = ?"
                 " WHERE win = ? AND state = 'waiting'",
                 *(batch, row["id"]),
             )
-            self._last_batch[pid] = batch
             return [line for w in waiting for line in words.lines(self._label(w), w["text"])]
 
-    def give_back(self, pid: int) -> None:
-        """The last take never reached the window: offer it again."""
+    def arrived(self, pid: int) -> None:
+        """The last take reached the window."""
         with self._change():
-            batch = self._last_batch.pop(pid, None)
-            self._run("UPDATE deliveries SET state = 'waiting' WHERE batch = ?", batch)
-            self._run("DELETE FROM wakes WHERE batch = ?", batch)
+            self._settle(pid, "given")
+            self._woken.pop(pid, None)
+
+    def give_back(self, pid: int) -> None:
+        """The last take never reached the window: offer it again, and undo the wake-up."""
+        with self._change():
+            self._settle(pid, "waiting")
+            batch = self._woken.pop(pid, None)
+            if batch is not None:
+                self._run("DELETE FROM wakes WHERE batch = ?", batch)
+                self._update(pid, state="idle")
+
+    def _settle(self, pid: int, state: str) -> None:
+        self._run(
+            "UPDATE deliveries SET state = ? WHERE state = 'sent' AND win IN"
+            " (SELECT id FROM windows WHERE pid = ? AND closed_at IS NULL)",
+            *(state, pid),
+        )
 
     # questions and other cards under "Needs you"
 
     def ask(self, pid: int, kind: str, text: str, at: float | None = None) -> None:
-        text = _cut(words.clean(text), words.POST_MAX)
+        _known(kind)
         secret = find_secret(text)
         if secret and kind == "ask":
             _no_secrets(text)
         if secret:
             text = f"(Not shown: it looks like it contains {secret}.)"
-        at = self.now() if at is None else at
+        text = _cut(words.clean(text), words.POST_MAX)
+        at = self._when(at)
         with self._change():
             row = self._here(pid) if kind == "ask" else self._row(pid)
             if row is None or row["away"]:
@@ -356,7 +408,7 @@ class Store:
             )
 
     def clear_asks(self, pid: int, kinds: Iterable[str], at: float | None = None) -> None:
-        at = self.now() if at is None else at
+        at, kinds = self._when(at), [_known(kind) for kind in kinds]
         with self._change():
             row = self._row(pid)
             if row is None:
@@ -484,7 +536,7 @@ class Store:
     # names
 
     def _reserved(self) -> set[str]:
-        return {"owner", "you", *EVERYONE, words.slug(self.owner or "")}
+        return {*NOT_NAMES, words.slug(self.owner or "")}
 
     def _free_name(self, wanted: str, keep: int | None = None) -> str:
         taken = {row["name"] for row in self._open_rows() if row["id"] != keep} | self._reserved()
@@ -515,18 +567,20 @@ class Store:
     # closing and coming back
 
     def _close(self, row: Row) -> None:
-        self._quit_talks(row)
+        for ask in self._all(
+            "SELECT * FROM asks WHERE kind = 'runaway' AND NOT cleared AND ? IN (win, other)",
+            row["id"],
+        ):  # the other window gets what was held; the count stays, in case this one comes back
+            self._free_held(ask["win"], ask["other"])
+            self._clear("id = ?", ask["id"])
+        self._clear("win = ?", row["id"])
+        self._miss(row)
         self._set(row, closed_at=self.now(), state="idle")
 
-    def _quit_talks(self, row: Row) -> None:
-        for ask in self._all(
-            "SELECT id FROM asks WHERE kind = 'runaway' AND NOT cleared AND ? IN (win, other)",
-            row["id"],
-        ):
-            self._let_continue(ask["id"])
-        self._clear("win = ?", row["id"])
+    def _miss(self, row: Row) -> None:
         self._run(
-            "UPDATE deliveries SET state = 'missed' WHERE win = ? AND state IN ('waiting', 'held')",
+            "UPDATE deliveries SET state = 'missed'"
+            " WHERE win = ? AND state IN ('waiting', 'held', 'sent')",
             row["id"],
         )
 
@@ -538,7 +592,8 @@ class Store:
         if row is None:
             return None
         name, emoji = self._free_name(row["name"]), self._free_emoji(row["emoji"])
-        self._set(row, pid=pid, closed_at=None, told=0, name=name, emoji=emoji, state_at=self.now())
+        now = {"state_at": self.now(), "heard_at": self.now()}
+        self._set(row, pid=pid, closed_at=None, told=0, name=name, emoji=emoji, **now)
         self._run(
             "UPDATE deliveries SET state = 'waiting' WHERE win = ? AND state = 'missed'", row["id"]
         )
@@ -635,13 +690,16 @@ class Store:
         a, b = ask["win"], ask["other"]
         newest = self._one("SELECT coalesce(max(id), 0) FROM posts")[0]
         self._run("INSERT OR REPLACE INTO pairs VALUES (?, ?, ?)", a, b, newest)
+        self._free_held(a, b)
+        self._clear("id = ?", ask_id)
+        return True
+
+    def _free_held(self, a: int, b: int) -> None:
         self._run(
             "UPDATE deliveries SET state = 'waiting' WHERE state = 'held' AND win IN (?, ?)"
             " AND post IN (SELECT id FROM posts WHERE win IN (?, ?))",
             *(a, b, a, b),
         )
-        self._clear("id = ?", ask_id)
-        return True
 
     def _clear(self, where: str, *args: Any) -> None:
         self._run(f"UPDATE asks SET cleared = 1 WHERE NOT cleared AND {where}", *args)
@@ -708,9 +766,23 @@ def _no_secrets(text: str) -> None:
         raise Refused(f"That looks like it contains {kind}. Nothing was posted or kept.")
 
 
+def _known(kind: str) -> str:
+    if kind not in WINDOW_KINDS:
+        raise ValueError("unknown kind")
+    return kind
+
+
+def _plain(text: str) -> str:
+    """Folded so look-alike forms match: wide letters, accents, capitals."""
+    parts = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
+    return "".join(ch for ch in parts if unicodedata.category(ch) != "Mn").casefold()
+
+
 def _emoji(text: str) -> str:
+    """Exactly one emoji: a symbol, a flag, or several symbols joined into one picture."""
     emoji = words.clean(text)
-    kinds = {unicodedata.category(ch) for ch in emoji if ch not in words.JOINERS}
-    if not 1 <= len(emoji) <= 8 or "So" not in kinds or not kinds <= {"So", "Sk", "Mn"}:
+    parts = [re.sub("[\ufe0f\U0001f3fb-\U0001f3ff]", "", part) for part in emoji.split("\u200d")]
+    one = all(len(part) == 1 and unicodedata.category(part) == "So" for part in parts)
+    if not _FLAG.fullmatch(emoji) and not (one and len(parts) <= 4):
         raise Refused("That isn't a single emoji.")
     return emoji

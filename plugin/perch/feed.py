@@ -55,6 +55,8 @@ class Feed:
 
     def start(self, pid: int, session: str, cwd: str, title: str | None, source: str) -> Reply:
         self._ended.discard(pid)
+        if source == "resume":
+            self.sweep()  # a crashed window's card can then come back
         window = self.store.start(pid, session, cwd, title, source)
         self._touch()
         if window["left"]:
@@ -83,6 +85,7 @@ class Feed:
             self.store.set_told(pid)
         lines = [] if self._listening(pid) else self.store.take(pid)
         if lines:
+            self.store.arrived(pid)
             reply["lines"] = lines
         self._touch()
         return reply
@@ -123,6 +126,7 @@ class Feed:
         if started < self._helpers.get(pid, (0.0, 0.0))[0]:
             return {"quiet": True}
         self._helpers[pid] = (started, time.monotonic())
+        self.store.arrived(pid)  # it only calls again after it handled the last answer
         self._touch()
         if pid not in self._ended and self.store.window(pid) is None:
             self.store.start(pid, session, cwd, None, "listen")
@@ -191,14 +195,17 @@ class Feed:
         window = self.store.window(pid)
         if window is None:
             raise Refused("This window isn't on the feed. `perch join` puts it there.")
-        self.store.set_private(window["id"], on)
+        if not on:  # otherwise a window could undo the owner's choice
+            raise Refused(f"Only {self._owner} can turn that off, on the page.")
+        self.store.set_private(window["id"], True)
         self._touch()
-        return {"text": "Only this window's name and state show now." if on else "Not private."}
+        return {"text": "Only this window's name and state show now."}
 
     def leave(self, pid: int) -> Reply:
         self.store.set_left(pid, True)
         self._touch()
-        return {"text": "This window is off the feed. `perch join` brings it back."}
+        said = "This window is off the feed. Posts still waiting for it are dropped."
+        return {"text": f"{said} `perch join` brings it back."}
 
     def join(self, pid: int, session: str, cwd: str) -> Reply:
         if self.store.window(pid) is None:

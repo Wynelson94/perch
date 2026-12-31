@@ -9,20 +9,36 @@ POST_MAX = 500
 NAME_MAX = 24
 LINE_MAX = 480  # Claude Code cuts a delivered line at 500, counting an emoji as two
 JOINERS = "\u200c\u200d"  # needed inside emoji and some scripts
+_BLANKS = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"  # look like nothing, count as letters
 
 _MENTION = re.compile(r"(?<![\w@./+-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?![\w/])")
 
 
 def clean(text: str) -> str:
     """One line of visible text. Hidden characters could carry words a person can't see."""
-    kept = []
-    for ch in text:
+    kept: list[str] = []
+    for i, ch in enumerate(text):
         kind = unicodedata.category(ch)
+        last, after = kept[-1] if kept else " ", text[i + 1 : i + 2]
         if ch.isspace() or kind in ("Zl", "Zp", "Zs"):
             kept.append(" ")
-        elif ch in JOINERS or kind not in ("Cc", "Cf", "Cs"):
+        elif ch in JOINERS:  # one at a time, and only where a script or an emoji uses it
+            if last > "\x7f" and last not in JOINERS and after > "\x7f" and after not in JOINERS:
+                kept.append(ch)
+        elif ch in "\ufe0e\ufe0f":  # picks the look of the symbol before it
+            if unicodedata.category(last)[0] == "S" or last in "‼⁉" or after == "\u20e3":
+                kept.append(ch)
+        elif kind not in ("Cc", "Cf", "Cs") and ch not in _BLANKS and not _selector(ch):
             kept.append(ch)
     return " ".join("".join(kept).split())
+
+
+def _selector(ch: str) -> bool:
+    return (
+        "\ufe00" <= ch <= "\ufe0f"
+        or "\U000e0100" <= ch <= "\U000e01ef"
+        or "\u180b" <= ch <= "\u180f"
+    )
 
 
 def slug(title: str) -> str:

@@ -291,6 +291,7 @@ def test_nothing_is_delivered_twice_after_a_restart(tmp_path, clock):
     add(first, 1, "docs")
     first.post(None, "@docs one")
     assert len(first.take(1)) == 1
+    first.arrived(1)
     first.post(None, "@docs two")
     second = Store(tmp_path / "feed.db", now=clock)
     assert second.take(1) == ["The owner, on the Perch page: @docs two"]
@@ -473,10 +474,12 @@ def test_the_newest_question_of_a_kind_replaces_the_last(store, clock):
 
 def test_a_clear_that_overtakes_its_question_still_wins(store, clock):
     add(store, 1)
-    store.clear_asks(1, ["permission"], at=clock() + 2)
-    store.ask(1, "permission", "Run the tests", at=clock() + 1)
+    begin = clock()
+    clock.tick(10)
+    store.clear_asks(1, ["permission"], at=begin + 2)
+    store.ask(1, "permission", "Run the tests", at=begin + 1)
     assert asks(store) == []
-    store.ask(1, "permission", "Push", at=clock() + 3)
+    store.ask(1, "permission", "Push", at=begin + 3)
     assert len(asks(store)) == 1
 
 
@@ -547,8 +550,10 @@ def test_a_card_goes_stale_only_while_working(store, clock):
 
 def test_an_older_state_never_overrides_a_newer_one(store, clock):
     add(store, 1)
-    store.set_state(1, "working", at=clock() + 2)
-    store.set_state(1, "idle", at=clock() + 1)
+    begin = clock()
+    clock.tick(10)
+    store.set_state(1, "working", at=begin + 2)
+    store.set_state(1, "idle", at=begin + 1)
     assert store.window(1)["state"] == "working"
 
 
