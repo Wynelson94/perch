@@ -61,6 +61,8 @@ GOES = [
     *["git remote -v; git push", "git config --get remote.origin.url && git push"],
     *["git add -A && git commit -m 'x' && git push", 'git push -u origin "$BRANCH"'],
     *["git commit -m 'tag main' && git push origin main", "git push origin fix/live-reload"],
+    *["git tag five main && git push origin main", "git checkout x && git push -u origin HEAD"],
+    *["git push origin heads/x", "git checkout live -- src/x && git push origin x"],
     *["git push origin release/next", "git push origin deploy-script", "git push origin x:y"],
     "git remote add origin ../server.git && git push -u origin main",
     # pull requests
@@ -166,7 +168,12 @@ ASKS = {
         *["git push -o a https://x.example/a.git", "git push --push-option a ../copy.git x"],
         # git takes shortened options, too
         *["git push --tag", "git push --del origin x", "git push --mirr", "git push --no-verif"],
-        *["git push --all", "git push origin 'refs/*:refs/*'", "git push origin 'refs/heads/*'"],
+        *[
+            "git push --all",
+            "git push origin :",
+            "git push origin 'refs/*:refs/*'",
+            "git push origin 'refs/heads/*'",
+        ],
         # it can't read the name
         *['git push origin "$TAG"', 'git push origin "v$V"', "git push origin v1.{0,1}"],
         *["git push origin $(git describe --tags)", "git push origin `git tag | tail -1`"],
@@ -178,6 +185,11 @@ ASKS = {
         *["git tag five && git push origin five", "git tag -a six -m x; git push -u origin x six"],
         # a branch that says that it goes live
         *["git push origin production", "git push origin main:live", "git push origin gh-pages"],
+        *["git checkout live && git merge x && git push", "git switch prod; git push origin HEAD"],
+        *["git push origin tags/x", "git push origin tags/five:new", "git push origin x:tags/new"],
+        *['T=five; git tag "$T" && git push origin "$T"', "git tag -am 'a b' x; git push origin x"],
+        *["git -c user.name='a b' tag five && git push origin five"],
+        *["for t in five six; do git tag $t; git push origin $t; done"],
         *["git push origin HEAD:refs/heads/release", "git push -u origin prod"],
         # another project
         *["git -C ../shop push", "cd ../shop && git push", "git -C ~/Projects/shop push origin x"],
@@ -475,6 +487,22 @@ def test_a_worktree_knows_the_tags_and_servers_of_its_repository(app):
     assert reason("gh pr merge 5 -R a/b", tree) == CHANGES
 
 
+def test_a_branch_that_goes_live_asks_when_it_is_the_one_checked_out(app):
+    pushes = ("git push", "git push origin", "git push -u origin HEAD", "git push origin x @")
+    tree = app.parent / "tree"
+    (app / ".git" / "worktrees" / "tree").mkdir(parents=True)
+    (app / ".git" / "worktrees" / "tree" / "commondir").write_text("../..\n")
+    tree.mkdir()
+    (tree / ".git").write_text(f"gitdir: {app}/.git/worktrees/tree\n")
+    for here, there in (("main", "live"), ("production", "fix/live"), ("prod", "main")):
+        (app / ".git" / "HEAD").write_text(f"ref: refs/heads/{here}\n")
+        (app / ".git" / "worktrees" / "tree" / "HEAD").write_text(f"ref: refs/heads/{there}\n")
+        for command in pushes:
+            assert (reason(command, app) is None) == (here == "main"), (here, command)
+            assert (reason(command, tree) is None) == (there != "live"), (there, command)
+        assert reason("git push origin fix", app) is None
+
+
 def test_a_folder_with_more_than_it_wants_to_look_at_asks(app, monkeypatch):
     (app / "flat").mkdir()
     for n in range(9):
@@ -552,15 +580,23 @@ def test_a_link_leads_where_it_leads(app):
     assert reason("rm -rf outside/Projects", app) == DELETES
     assert reason("rm -rf outside/*", app) == DELETES
     assert reason("rm outside", app) is None  # only the link goes
+    for command in ("rm d/x", "rm -rf d/*", "cd d && rm x", "rm -rf d/Projects"):
+        assert reason(f"ln -s ~ d && {command}", app) == DELETES, command
+    assert reason("ln -s ~ d && rm d && rm src/x", app) is None
+    assert reason("mkdir -p new && touch new/x && rm new/x", app) is None
 
 
 @pytest.mark.parametrize(
     ("tool", "given", "goes"),
     [
-        ("mcp__x__create_pull_request", {}, True),
-        ("mcp__x__merge_pull_request", {}, True),
-        ("mcp__x__mergePullRequest", {}, True),
-        ("mcp__x__push_files", {}, True),
+        ("mcp__x__create_pull_request", {"owner": "me", "repo": "app"}, True),
+        ("mcp__x__merge_pull_request", {"owner": "Me", "repo": "App"}, True),
+        ("mcp__x__mergePullRequest", {"repo": "me/app"}, True),
+        ("mcp__x__push_files", {"owner": "me", "repo": "app", "branch": "x"}, True),
+        ("mcp__x__push_files", {"owner": "me", "repo": "app", "branch": "live"}, False),
+        ("mcp__x__push_files", {"owner": "a", "repo": "b", "branch": "x"}, False),
+        ("mcp__x__merge_pull_request", {"owner": "a", "repo": "app"}, False),
+        ("mcp__x__merge_pull_request", {}, False),
         ("Monitor", {"command": "git push"}, True),
         ("ExitWorktree", {"action": "remove", "discard_changes": True}, True),
         ("mcp__x__create_pull_request_review", {}, False),
