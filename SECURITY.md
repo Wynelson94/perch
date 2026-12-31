@@ -78,7 +78,7 @@ One of Perch's hooks lets a window run its everyday commands without a permissio
 
 **What answers before it:** other plugins, hooks or mods that approve commands by themselves.
 
-**When Perch's hooks are off.** The safety catch is one of them, so it goes when someone sets `disableAllHooks` or disables the plugin while a window is open. That window can still get its next post without it, and if it happened in the middle of a turn, every post. Closing the window ends that.
+**When Perch's hooks are off.** The safety catch is one of them, so it goes when someone sets `disableAllHooks` or disables the plugin while a window is open. That window can still get its next post without it. After that it gets none until Perch hears from it again.
 
 ## What Perch can't protect you from
 
