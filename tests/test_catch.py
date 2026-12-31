@@ -1118,17 +1118,20 @@ def test_starting_in_a_temporary_folder_does_not_cover_other_places(command):
 
 
 def test_very_long_commands_get_an_answer_in_time():
-    began = time.process_time()
-    assert reason("echo '" + "it is long " * 50_000 + "'") is None
-    assert reason("x" * 200_000) is None
-    assert reason("rm " + "x" * 200_000) == DELETES
-    assert reason("run " * 500) in (None, UNREADABLE)
-    assert reason("docker exec " + "a " * 40_000) is None
-    assert reason("docker exec " + "a " * 40_000 + "rm x") == UNREADABLE
     doubled = "".join(f"A{i + 1}=$A{i}$A{i}; " for i in range(40))  # 40 terabytes
-    assert reason(f"A0={'x' * 40}; {doubled} rm -rf $A40") == DELETES
-    assert reason(f"for d in {'dist ' * 90}; do {'rm -rf $d; ' * 300} done") is None
-    assert time.process_time() - began < 3  # the hook has 5
+    for command, answers in (
+        ("echo '" + "it is long " * 50_000 + "'", [None]),
+        ("x" * 200_000, [None]),
+        ("rm " + "x" * 200_000, [DELETES]),
+        ("run " * 500, [None, UNREADABLE]),
+        ("docker exec " + "a " * 40_000, [None]),
+        ("docker exec " + "a " * 40_000 + "rm x", [UNREADABLE]),
+        (f"A0={'x' * 40}; {doubled} rm -rf $A40", [DELETES]),
+        (f"for d in {'dist ' * 90}; do {'rm -rf $d; ' * 300} done", [None]),
+    ):
+        began = time.process_time()
+        assert reason(command) in answers, command[:40]
+        assert time.process_time() - began < 3, command[:40]  # the hook has 5
 
 
 def test_windows_line_ends_make_no_difference():

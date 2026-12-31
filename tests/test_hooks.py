@@ -7,7 +7,7 @@ import os
 import time
 
 import pytest
-from perch import cli, client, hooks, rules, shapes
+from perch import cli, client, hooks, rules, shapes, store
 from perch.home import home, run_file
 
 ME = os.getpid()
@@ -597,6 +597,23 @@ def test_auto_mode_and_a_subagent(helped):
     assert cards(helped) == RUN_ANYWAY
 
 
+@pytest.mark.parametrize("post, more", [(POSTED, {}), ("", SUB)])
+def test_what_is_allowed_somewhere_else_does_not_answer_it(helped, monkeypatch, post, more):
+    """In the turn of a post, or for a helper that still runs in the background."""
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    if post:
+        prompt(post)
+    hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **more))
+    step("c2", **more)
+    if post:
+        stop()
+    assert cards(helped) == RUN_ANYWAY and window(helped)["state"] == "waiting"
+
+
 def test_it_asks_until_someone_types_there(helped):
     """A post, and even other work for it, leaves Claude Code's question where it is."""
     prompt("go on")
@@ -622,6 +639,36 @@ def test_once_somebody_has_allowed_it_the_card_is_gone(helped):
     assert cards(helped) == RUN_ANYWAY
     step("c2")
     assert cards(helped) == []
+
+
+def test_also_when_a_post_came_in_between(helped, monkeypatch):
+    """The window has done a whole turn for it, and the question is still there."""
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    prompt(POSTED)
+    step("c2")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+    step("c3")
+    assert cards(helped) == [] and window(helped)["state"] == "working"
+    stop()
+    assert cards(helped) == []
+
+
+def test_what_was_allowed_can_be_blocked_again(helped, monkeypatch):
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    blocked("c2")
+    step("c2")
+    assert cards(helped) == [] and window(helped)["state"] == "working"
+    stop()
+    assert cards(helped) == RUN_ANYWAY
 
 
 def test_who_has_answered_it_can_put_the_card_away(helped):
