@@ -1,7 +1,7 @@
 {
   "name": "perch",
   "displayName": "Perch",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A page on your own computer that shows where every Claude Code window stands, and where you and the windows post to each other. It makes no connections beyond your computer.",
   "author": {
     "name": "Nate Nelson"
