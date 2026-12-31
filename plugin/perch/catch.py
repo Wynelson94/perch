@@ -278,6 +278,7 @@ _DELETING_WORD = re.compile(
 )  # also eraseDisk, but not deleted
 _DELETING_OPTION = re.compile("--delete(-(secret-)?keys?)?")
 _SWITCHES_ANYWAY = {"--discard-changes", "--force-create"}  # git switch
+_ITS_FILES = set("checkout clean reset restore rm submodule switch".split())
 _A_DISK = re.compile("of=/dev/(?!null|std)")
 _ASKS_NOBODY = re.compile("--dangerously-.*|--yolo|--allow-all-tools|(.*=)?bypassPermissions")
 _MAKE = set("make gmake just task rake gradle gradlew mvn mvnw nx turbo".split())
@@ -324,6 +325,15 @@ _METHOD = re.compile(r"(::|\.)Delete\w*\s*\(", re.I)  # in PowerShell, of a file
 _SQL = re.compile(  # also dropDatabase and deleteMany, but not updated_at
     r"(?i:\b(drop|delete|truncate|update|alter|insert|grant|revoke|remove))(?![a-z_])"
     r"|(?i:\breplace\s+into\b)|\b(find(One)?And|replaceOne|bulkWrite)"
+)
+_SQL_QUOTED = re.compile(  # and comments, but not an option like --command=
+    r"""'(?:[^']|'')*'|"[^"]*"|--(?![\w-]{,40}=).*|/\*(?!!)(?:[\s\S]*?\*/|[\s\S]*)"""
+)
+_SQL_IN = re.compile(  # the option before such a text: psql -Atc, mysql -Ne, mongosh --eval
+    r"-(-?(command|execute|eval|[qQ]uery|cmd)|[AabBnNqrsStwxX01]*[ceQ])(=|(?=\$|.*\s)|$)"
+)
+_SQL_UNSEEN = re.compile(  # a statement in a name, from another program or a file; $$ is a quote
+    r"(\A|;)\s*\$(?!\w*\$)|(?m:^|;)[ \t]*(\\(ir?|include\w*|\.)\s|\.read\s|source\s+\S*[./])"
 )
 _LOCAL = re.compile(
     r"((https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:(\d+|\$\w+|\$\{\w+\}))?|:\d+)"
@@ -478,7 +488,7 @@ class _Check:
         if name in _SEND:
             return None if name == "scp" and _comes_here(args) else SENDS
         if name in _DATABASES:
-            return _sql(args, command)
+            return self.sql(name, args, command)
         if name == "osascript":
             text = " ".join([*args, command.stdin or ""])
             sends = re.search(r"\b(send|keystroke|click)\b", text, re.I)
@@ -664,7 +674,7 @@ class _Check:
             return self.deletes(_path(args)[-1:], cwd) if same else None
         path = _path(args) or [word[2:] for word in args if word[:2] == "--"]
         if path[:1] == ["api"]:
-            return _api(args, command.stdin, self.text)
+            return self.api(args, command.stdin)
         if ":".join(path[:2]) in own:
             return None
         for i, word in enumerate(path[: _DEPTH.get(name, 2)]):
@@ -672,7 +682,7 @@ class _Check:
             verb = last.replace("batch-", "").split("-")[0]
             service = name in _SERVICES
             if {word, last} & (_LOOKS | own) or (service and verb in _VERBS):
-                return _sql(args, command) if word == "query" else None
+                return self.sql(name, args, command) if word == "query" else None
             if verb in _ACTS_THERE and not (service and i == 0):  # as in aws transfer
                 break
         return PUBLISHES if (_OUT - {"push", "release"}) & {*path[:2]} else what
@@ -768,6 +778,44 @@ class _Check:
         deletes = any(word.startswith("--del") for word in args)
         return self.deletes(target, cwd) if deletes else None
 
+    def sql(self, name: str, args: list[str], command: Command) -> str | None:
+        """Text for a database that changes something there, or that can't be seen from here."""
+        if command.fed or any(w.startswith(("-f", "--file", "-InputFile")) for w in args):
+            return DATABASE
+        texts = [command.stdin or ""]
+        if name in ("sqlite", "duckdb", "bq") and len(_plain(args)) > 1:  # after its file
+            texts += args[-1:]
+        for word, after in zip(args, [*args[1:], ""]):
+            option = _SQL_IN.match(word)
+            if option or (word == "-q" and name in ("clickhouse-client", "snowsql", "sqlcmd")):
+                texts.append((option and word[option.end() :]) or after)
+        for text in texts:
+            if any(_SQL_UNSEEN.search(one) or _changes(one) for one in self.stands_for(text)):
+                return DATABASE
+        return DATABASE if any(map(_changes, args)) else None
+
+    def api(self, args: list[str], stdin: str | None) -> str | None:
+        """`gh api` and `glab api`, which can do anything there."""
+        text = " ".join(args)
+        method = re.search(r"(?:^| )(?:-X|--method)[ =]?(\S+)", text)
+        if method:
+            return None if method[1].upper() == "GET" else CHANGES
+        if "graphql" in args:
+            query = [
+                one for word in args if word[:6] == "query=" for one in self.stands_for(word[6:])
+            ]
+            unseen = any(one[:1] == "$" for one in query) and "<<" not in self.text
+            unseen = unseen or (stdin is None and bool(re.search("=@|--input", text)))
+            return CHANGES if unseen or re.search(r"\bmutation\b", self.text) else None
+        return CHANGES if re.search(r"(?:^| )(-[fF]|--(raw-)?field|--input)", text) else None
+
+    def stands_for(self, text: str) -> list[str]:
+        """A text that is nothing but a name can be all that this name is ever set to."""
+        name = re.fullmatch(r"\s*\$\{?(\w+)\}?\s*", text)
+        values = (name and self.values.get(name[1])) or [text]
+        self.read += len(values)
+        return values
+
     # git
 
     def git(self, args: list[str], cwd: str | None) -> str | None:
@@ -822,7 +870,11 @@ class _Check:
                 "filter-branch": True,
                 "filter-repo": True,
             }.get(verb, False)
-        return THROWS_AWAY if lost and not (cwd and self.throwaway(cwd, cwd)) else None
+        if verb == "worktree":  # its folder goes, wherever git was called
+            lost = lost and not (plain[1:] and all(self.throwaway(p, cwd) for p in plain[1:]))
+        elif lost and cwd and self.throwaway(cwd, cwd):
+            lost = verb not in _ITS_FILES and _linked(cwd)
+        return THROWS_AWAY if lost else None
 
 
 def _program(word: str) -> str:
@@ -904,6 +956,27 @@ def _comes_here(args: list[str]) -> bool:
     return any(map(_REMOTE.match, _plain(args))) and not any(map(_REMOTE.match, last))
 
 
+def _linked(folder: str) -> bool:
+    """A git worktree whose branches, tags and stashes are those of a repository elsewhere."""
+    while not os.path.lexists(os.path.join(folder, ".git")):
+        folder, before = os.path.dirname(folder), folder
+        if folder == before:
+            return False
+    return os.path.isfile(os.path.join(folder, ".git"))
+
+
+def _changes(text: str) -> bool:
+    """SQL that changes something. What stands in quotes or in a comment doesn't."""
+
+    def kept(part: re.Match[str]) -> str:
+        unfinished = part[0].startswith("/*") and not part[0].endswith("*/")
+        return part[0] if unfinished or part[0][0] == '"' else " "
+
+    if not re.search(r"\\'|\bexecute\b", text, re.I):  # there a quote goes on, or is a command
+        text = _SQL_QUOTED.sub(kept, text)
+    return bool(_SQL.search(text))
+
+
 def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool:
     if any(">" in sign and not re.fullmatch(r"/dev/null|\d|-", file) for sign, file in files):
         return False
@@ -918,25 +991,6 @@ def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool
         return not _FOR_EACH & {*words}
     looks = (_LOOKS | {"logs", "ps", "images"}) & {*words[1:3]}
     return name in _READERS or (name not in _TOOLS and bool(looks))
-
-
-def _sql(args: list[str], command: Command) -> str | None:
-    """Text for a database that changes something there, or that can't be seen from here."""
-    text = re.sub("'[^']*'", "", " ".join([*args, command.stdin or ""]))
-    unseen = command.fed or any(w.startswith(("-f", "--file", "-InputFile")) for w in args)
-    return DATABASE if unseen or _SQL.search(text) else None
-
-
-def _api(args: list[str], stdin: str | None, whole: str) -> str | None:
-    """`gh api` and `glab api`, which can do anything there."""
-    text = " ".join(args)
-    method = re.search(r"(?:^| )(?:-X|--method)[ =]?(\w+)", text)
-    if method:
-        return None if method[1].upper() == "GET" else CHANGES
-    if "graphql" in args:
-        unseen = stdin is None and re.search("=@|--input", text)
-        return CHANGES if unseen or re.search(r"\bmutation\b", whole) else None
-    return CHANGES if re.search(r"(?:^| )(-[fF]|--(raw-)?field|--input)", text) else None
 
 
 def _curl(args: list[str]) -> str | None:
