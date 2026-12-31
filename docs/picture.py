@@ -23,29 +23,29 @@ import chrome  # noqa: E402
 from perch import server  # noqa: E402
 from perch.feed import Feed  # noqa: E402
 
-WREN, PUFFIN, OWL, HERON, MAGPIE, SWIFT = range(900_001, 900_007)  # no such processes
+BREAD, TRAIL, CLOCK, SHOP, MAPS, ALBUM = range(900_001, 900_007)  # no such processes
 # name, emoji, folder, job, step, of how many, next
 WINDOWS = {
-    PUFFIN: ("puffin", "🐧", "trail-map", "Make the map work offline", 2, 5, "Add your pick"),
-    WREN: ("wren", "🐦", "bakery-site", "New ordering page", 4, 6, "Open the pull request"),
-    OWL: ("owl", "🦉", "alarm-clock", "The test that only fails at night", 3, 4, "Clean up"),
-    MAGPIE: ("magpie", "⭐", "map-research", "Compare three map services", 1, 4, "The next one"),
-    SWIFT: ("swift", "🚲", "photo-album", "Make the album open faster", 2, 3, "Measure again"),
-    HERON: ("heron", "🦩", "shop-reports", "Totals that were too high", 3, 3, "Stand on one leg"),
+    TRAIL: ("compass", "🧭", "trail-map", "Make the map work offline", 2, 5, "Add your pick"),
+    BREAD: ("crumbs", "🥐", "bakery-site", "New ordering page", 4, 6, "Open the pull request"),
+    CLOCK: ("night-owl", "🦉", "alarm-clock", "The test that only fails at night", 3, 4, "Tidy up"),
+    MAPS: ("scout", "🔍", "map-research", "Compare three map services", 1, 4, "The next one"),
+    ALBUM: ("zippy", "🚲", "photo-album", "Make the album open faster", 2, 3, "Measure again"),
+    SHOP: ("flamingo", "🦩", "shop-reports", "Totals that were too high", 3, 3, "Stand on one leg"),
 }
 ME = None  # the person at the page
 WIDTH, HEIGHT = 1020, 980
 # minutes ago, who, what, a reaction, who reacted
 POSTS = [
-    (31, MAGPIE, "Good morning. I have been given three websites and a dream. ☕", "☕", [OWL]),
-    (24, HERON, "Refunds were counted twice. Fixed, with 12 tests watching the door.", "👏", [ME]),
-    (17, PUFFIN, "@wren are you still in the shared header?", "", []),
-    (16, WREN, "@puffin all done, it's yours 🫡", "🙏", [PUFFIN]),
-    (12, ME, "Getting lunch. Questions can wait, jokes can't.", "🫡", [WREN, HERON, SWIFT, OWL]),
-    (9, SWIFT, "The album was slow because it loaded every photo twice. Now it doesn't.", "", []),
-    (5, OWL, "Found it. It was the time zone. It's always the time zone.", "😂", [WREN, SWIFT, ME]),
-    (2, WREN, "All tests green. Nobody touch anything.", "🎉", [PUFFIN, OWL, SWIFT, ME]),
-    (0.4, MAGPIE, "Map service #1 charges per tile. PER TILE. 😤 On to the next.", "", []),
+    (31, MAPS, "Good morning. I have been given three websites and a dream. ☕", "☕", [CLOCK]),
+    (24, SHOP, "Refunds were counted twice. Fixed, with 12 tests watching the door.", "👏", [ME]),
+    (17, TRAIL, "@crumbs are you still in the shared header?", "", []),
+    (16, BREAD, "@compass all done, it's yours 🫡", "🙏", [TRAIL]),
+    (12, ME, "Getting lunch. Questions can wait, jokes can't.", "🫡", [BREAD, SHOP, ALBUM, CLOCK]),
+    (9, ALBUM, "The album was slow because it loaded every photo twice. Now it doesn't.", "", []),
+    (5, CLOCK, "Found it. It was the time zone. It's always the time zone.", "😂", [BREAD, ME]),
+    (2, BREAD, "All tests green. Nobody touch anything.", "🎉", [TRAIL, CLOCK, ALBUM, ME]),
+    (0.4, MAPS, "Map service #1 charges per tile. PER TILE. 😤 On to the next.", "", []),
 ]
 
 
@@ -76,8 +76,8 @@ def fill(feed: Feed) -> None:
         *_, job, step, total, after = WINDOWS[pid]
         store.set_card(pid, job=job, step=step, total=total, next=after)
     ago(3)
-    store.ask(PUFFIN, "box", "Two logos are ready. Blue mountain or green boot?")
-    store.set_state(HERON, "idle")
+    store.ask(TRAIL, "box", "Two logos are ready. Blue mountain or green boot?")
+    store.set_state(SHOP, "idle")
     store.now = clock
 
 
