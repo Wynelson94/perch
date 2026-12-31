@@ -75,29 +75,33 @@ def test_a_window_names_itself_unless_someone_did(feed):
 
 
 def test_a_window_is_asked_for_its_name_once_it_knows_its_job(feed):
-    """The rules alone made one of six real windows pick one. Asked like this, all six did."""
+    """The rules alone made one of six real windows pick one. Asked like this, all six did, and
+    each of them right away."""
     start(feed)
     said = feed.card(ME, job="Fix the header", step=1, total=3)["text"]
     assert "What would this window like to be called? `perch name WORD EMOJI`" in said
     assert feed.card(ME, step=2)["text"] == "Card updated."  # not each time
-    assert "called?" in feed.card(ME, step=3)["text"]  # but once more at the end
-    assert "called?" in feed.card(ME, job="Bake bread")["text"]
+    assert "called?" not in feed.card(ME, step=3)["text"]  # there it's asked something else
+    said = feed.card(ME, job="Bake bread", step=1, total=1)["text"]
+    assert "called?" in said and "how did it go?" not in said  # one question at a time
     feed.name(ME, "crumbs", "🥐")
     assert feed.card(ME, job="Bake more bread")["text"] == "Card updated."
 
 
-def test_after_the_last_step_a_window_is_asked_how_it_went(feed, clock):
+def test_at_the_last_step_a_window_is_asked_how_it_went(feed, clock):
+    """Some say so when that step begins, others when it's over."""
     start(feed, title="docs")
     feed.card(ME, job="Fix the header", step=1, total=3)
     said = feed.card(ME, step=3, done="it was the font")["text"]
     assert said == (
-        "Card updated. That was the last step. How did it go? `perch post 'text'` tells the others."
+        "Card updated. That's the last step. Once it's done: how did it go? "
+        "`perch post 'text'` tells the others."
     )
     assert feed.card(ME, step=3, done="it was the font, really")["text"] == "Card updated."
     feed.post(ME, "The font was the culprit 🕵️")
     assert feed.card(ME, job="Next one", step=1, total=1)["text"] == "Card updated."  # just told
     clock.tick(11 * 60)
-    assert "How did it go?" in feed.card(ME, job="Another", step=1, total=1)["text"]
+    assert "how did it go?" in feed.card(ME, job="Another", step=1, total=1)["text"]
     feed.private(ME, True)
     assert feed.card(ME, job="Private", step=1, total=1)["text"] == "Card updated."
 

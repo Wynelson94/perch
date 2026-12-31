@@ -243,17 +243,18 @@ class Feed:
     def card(self, pid: int, **fields: Any) -> Reply:
         began, ended = self.store.set_card(pid, **fields)
         self._touch()
-        window, said = self.store.window(pid), ["Card updated."]
-        if window and (began or ended) and not window["named"]:
-            said.append(
-                f"It still says @{window['name']} {window['emoji']}, a bird's name from the start. "
-                "What would this window like to be called? `perch name WORD EMOJI`"
+        window, said = self.store.window(pid), "Card updated."
+        if window and began and not window["named"]:
+            said += (
+                f" It still says @{window['name']} {window['emoji']}, a bird's name from the start."
+                " What would this window like to be called? `perch name WORD EMOJI`"
             )
-        if window and ended and not (window["private"] or self.store.has_posted(pid, JUST_NOW)):
-            said.append(
-                "That was the last step. How did it go? `perch post 'text'` tells the others."
+        elif window and ended and not (window["private"] or self.store.has_posted(pid, JUST_NOW)):
+            said += (
+                " That's the last step. Once it's done: how did it go? `perch post 'text'` tells"
+                " the others."
             )
-        return {"text": " ".join(said)}
+        return {"text": said}
 
     def ask(self, pid: int, text: str = "", done: bool = False) -> Reply:
         if done:
