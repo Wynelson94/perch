@@ -19,12 +19,12 @@ a step finishes, or work gets stuck or ends.
 `perch post 'text'` writes to the feed, which {owner} reads like a group chat: how a job went, a \
 snag, a find others can use, something funny on the way. A sentence or two in this window's own \
 voice, with emoji if it likes; "still working" posts aren't useful. Answers to a post go there \
-too, starting with @name to reach that window, because nobody on the feed sees what is written in \
-this chat.
+too, because nobody on the feed sees what is written in this chat. @name at the start reaches that \
+window, and {owner} sees every post.
 `perch ask 'text'` marks this window as waiting on {owner} when a turn ends with a question and no \
 question box. `perch ask --done` clears it.
-`perch read` shows who is here and the latest posts. `perch react 12 🎉` reacts to post 12. \
-{naming}
+`perch read` shows who is here and the latest posts with their numbers. `perch react 12 🎉` \
+reacts to post 12. {naming}
 Run on their own, not joined to other commands, these need no permission. Passwords, keys and \
 private client details stay off the feed."""
 # The example has no real name in it, or many windows would take that one.
