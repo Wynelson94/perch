@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from perch import __version__, catch, cli, hooks, server
+from perch import __version__, catch, cli, hooks, server, words
 
 PLUGIN = server.HERE.parent
 REPO = PLUGIN.parent
@@ -181,6 +181,21 @@ def test_the_helper_is_known_by_its_command():
     assert set(one) == {"name", "command", "description"}  # anything else stops the whole plugin
     assert one["command"] == 'exec "${CLAUDE_PLUGIN_ROOT}/bin/perch" listen'
     assert hooks._HELPER.search(one["command"])
+
+
+# /perch:team
+
+
+def test_only_a_person_can_set_up_a_team():
+    skill = (PLUGIN / "skills/team/SKILL.md").read_text(encoding="utf-8")
+    assert "\ndisable-model-invocation: true\n" in skill.split("---")[1]
+    assert "`${CLAUDE_SKILL_DIR}/COMPANION-WINDOWS.md`" in skill
+
+
+def test_the_guide_for_teams_knows_the_limits():
+    guide = (PLUGIN / "skills/team/COMPANION-WINDOWS.md").read_text(encoding="utf-8")
+    assert f"Perch cuts that after {words.NAME_MAX} characters" in guide
+    assert f"A post holds {words.POST_MAX} characters" in guide
 
 
 # the plugin itself
