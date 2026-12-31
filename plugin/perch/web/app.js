@@ -2,7 +2,13 @@
 // Text from a window only ever goes in as text, never as HTML.
 
 const STATES = { working: 'Working', idle: 'Idle', waiting: 'Waiting on you' };
-const IN_A_WINDOW = ['box', 'plan', 'permission', 'ask']; // questions a window asks
+const ANSWER = { // what to do about a card from a window
+  box: 'Answer in its window',
+  plan: 'Answer in its window',
+  ask: 'Answer in its window',
+  permission: 'Answer in its window. Goes away once the command is done.',
+  stopped: 'Type in its window to go on',
+};
 const REACTIONS = ['👍', '🎉', '😂', '👏', '❤️', '👀', '🙏', '🔥'];
 const POST_MAX = 500;
 const TOP = 100; // posts the server sends by itself
@@ -319,7 +325,7 @@ function askCard(ask) {
     el(
       'div',
       { className: 'top' },
-      el('b', { className: 'small' }, IN_A_WINDOW.includes(ask.kind) ? 'Answer in its window' : ''),
+      el('b', { className: 'small' }, ANSWER[ask.kind] ?? ''),
       ask.kind === 'runaway'
         ? button('allow', 'Let them continue', () => act('allow', { id: ask.id }))
         : button('clear', 'Clear', () => act('clear', { id: ask.id }), clear),
@@ -328,10 +334,12 @@ function askCard(ask) {
 }
 
 function windowCard(win) {
-  const { id, emoji, job, step, total } = win;
+  const { id, emoji, job, step, total, running } = win;
+  const things = `${running} ${running === 1 ? 'thing' : 'things'}`;
+  const does = running && win.state === 'idle' ? `Idle, ${things} running` : STATES[win.state];
   const about = win.stale_minutes
     ? [el('span', { className: 'late' }, `No update for ${win.stale_minutes} minutes`)]
-    : [win.private && 'Private · ', STATES[win.state], win.card_at && ' · '];
+    : [win.private && 'Private · ', does, win.card_at && ' · '];
   if (!win.stale_minutes && win.card_at) about.push(age(win.card_at));
   const where = [
     typeof step === 'number' && `Step ${step}${total ? ` of ${total}` : ''}.`,
@@ -361,6 +369,7 @@ function windowCard(win) {
           job && el('span', { dir: 'auto' }, job),
           total && typeof step === 'number' && bar(emoji, step, total, win.state === 'working'),
           where.length && el('span', { className: 'small dim', dir: 'auto' }, where.join(' ')),
+          !win.helped && el('span', { className: 'small dim' }, 'Gets posts only when you type there.'),
         ),
       ),
       el(
@@ -459,8 +468,8 @@ function raiseAlerts() {
   }
   if (!fresh?.length || $('alerts').hidden || !alertsOn()) return;
   for (const { id, kind, window: win } of fresh) {
-    const asks = win && IN_A_WINDOW.includes(kind);
-    const title = asks ? `${win.name} is waiting on you` : 'Perch has something for you';
+    const news = kind === 'stopped' ? 'stopped' : 'is waiting on you';
+    const title = win && kind in ANSWER ? `${win.name} ${news}` : 'Perch has something for you';
     raised.set(id, raise(title, `perch-${id}`));
   }
 }
@@ -579,7 +588,7 @@ function notes({ waiting, held, missed }) {
   return [
     waiting.length && `Not seen yet: ${waiting.join(', ')}. It arrives with their next turn.`,
     held.length && `On hold for ${held.join(', ')}.`,
-    missed.length && `${missed.join(', ')} closed before it arrived.`,
+    missed.length && `${missed.join(', ')} closed or left before it arrived.`,
   ].filter((note) => note);
 }
 

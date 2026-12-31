@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -18,7 +19,7 @@ if __name__ == "__main__":
     os.environ["PERCH_HOME"] = tempfile.mkdtemp(prefix="perch-made-up-")
 
 from perch import server, system
-from perch.store import Store
+from perch.feed import Feed
 
 BAKERY, TRAIL, TOTALS, SCOUT = 900_001, 900_002, 900_003, 900_004  # no such processes
 WINDOWS = {
@@ -29,8 +30,9 @@ WINDOWS = {
 }
 
 
-def fill(store: Store) -> None:
+def fill(feed: Feed) -> None:
     """A normal morning: four windows, two questions, a few posts."""
+    store = feed.store
     clock, begin = store.now, store.now()
 
     def ago(minutes: float) -> None:
@@ -46,6 +48,7 @@ def fill(store: Store) -> None:
         store.start(pid, name, f"/work/{folder}", name)
         store.rename(pid, name, emoji)
         store.set_state(pid, "working")
+        feed._helpers[pid] = (0.0, time.monotonic() + 1e9)  # as if each had its helper
 
     ago(14)
     first = store.post(SCOUT, "Good morning. I have been given three websites and a dream. ☕")
@@ -116,7 +119,7 @@ def fill(store: Store) -> None:
 
 if __name__ == "__main__":
     perch = server.Perch(sweep_every=1e9)  # or it would close windows that have no process
-    fill(perch.feed.store)
+    fill(perch.feed)
     address = f"http://{server.ADDRESS}:{perch.port}/#{perch.feed.code()['code']}"
     print(f"Made-up windows, on this computer only: {address}\nCtrl+C ends it.")
     if "--quiet" not in sys.argv:

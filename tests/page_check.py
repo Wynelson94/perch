@@ -31,7 +31,7 @@ class Running:
 
     def __init__(self) -> None:
         self.start()
-        fill(self.feed.store)
+        fill(self.feed)
         self.feed.page_owner("Sam")
 
     def start(self) -> None:
@@ -666,7 +666,39 @@ def test_a_post_shows_who_has_not_had_it_yet(run, visit):
     page.until(shows("#posts > *", "Not seen yet: totals"))
     run.feed.end(TOTALS)
     page.until("!" + shows("#posts > *", "Not seen yet"))
-    assert "totals closed before it arrived" in page.texts("#posts > *")[0]
+    assert "totals closed or left before it arrived" in page.texts("#posts > *")[0]
+
+
+def test_a_resting_window_says_what_still_runs(run, visit):
+    page = visit()
+    for running, words in ((1, "Idle, 1 thing running"), (3, "Idle, 3 things running")):
+        run.feed.turn(SCOUT, "scout", None)
+        page.until("!" + shows("#windows", " running"))
+        run.feed.rest(SCOUT, running=running)
+        page.until(shows("#windows", words))
+    assert "map-research" in page.text("#windows")
+    wide = "document.querySelector('#windows > :last-child .folder').offsetWidth"
+    assert page.js(wide) > 45  # not squeezed to a letter
+
+
+def test_a_card_says_what_to_do_about_it(run, visit):
+    page = visit()
+    run.feed.asks(SCOUT, "permission", "Wants to run: make")
+    page.until(shows("#asks", "Wants to run: make"))
+    assert "Goes away once the command is done" in page.texts("#asks > *")[-1]
+    run.feed.rest(BAKERY, error="You've hit your usage limit")
+    page.until(shows("#asks", "Stopped: You've hit your usage limit"))
+    assert "Type in its window to go on" in page.texts("#asks > *")[-1]
+
+
+def test_a_window_that_gets_posts_only_when_someone_types_says_so(run, visit):
+    page, hint = visit(), "Gets posts only when you type there"
+    assert hint not in page.text("#windows")
+    run.feed._helpers.pop(SCOUT)
+    run.feed._born -= 60
+    run.feed._touch()
+    page.until(shows("#windows", hint))
+    assert [hint in card for card in page.texts("#windows > *")] == [False, False, False, True]
 
 
 def test_a_refused_post_says_why_and_keeps_the_text(run, visit):
@@ -1005,7 +1037,7 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     assert page.js("shown.length + asked") == 0  # nobody asked for alerts
     page.click("#alerts")
     page.until("shown.length === 1")  # it says that they are on
-    run.feed.moved(SCOUT, ["box"])
+    run.feed.moved(SCOUT)
     page.until("document.querySelectorAll('#asks > *').length === 2")
     run.feed.asks(SCOUT, "box", "Is the secret plan ready?")
     page.until("shown.length === 2")
@@ -1014,7 +1046,7 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     run.feed.post(SCOUT, "unrelated")
     page.until(shows("#posts > *", "unrelated"))
     assert page.js("shown.length") == 2 and page.js("closed_") == 0  # once for each question
-    run.feed.moved(SCOUT, ["box"])
+    run.feed.moved(SCOUT)
     page.until("closed_ === 1")  # an answered question leaves no alert behind
     page.js("location.reload()")
     page.until("document.querySelector('#asks > *') !== null")
@@ -1024,6 +1056,16 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     run.feed.asks(BAKERY, "plan", "Another one")
     page.until(shows("#asks", "Another one"))
     assert page.js("shown.length") == 0
+
+
+def test_a_window_that_stopped_raises_an_alert_too(run, visit):
+    page = visit(before=ALERTS)
+    page.click("#alerts")
+    page.until("shown.length === 1")
+    run.feed.rest(SCOUT, error="the secret plan is too long")
+    page.until("shown.length === 2")
+    assert page.js("shown[1][0]") == "scout stopped"
+    assert "secret" not in page.js("JSON.stringify(shown)")
 
 
 @pytest.mark.parametrize("answer", ["granted", "denied"])

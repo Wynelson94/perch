@@ -136,8 +136,8 @@ input, textarea {
   overflow-wrap: anywhere;
 }
 .title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; padding-right: 17px; }
-.folder {
-  flex: 1;
+.folder { /* with less room than this it gets its own line */
+  flex: 1 1 4em;
   min-width: 0;
   overflow: hidden;
   text-align: right;

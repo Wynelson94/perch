@@ -74,6 +74,21 @@ def test_a_post_that_is_sent_again_is_not_posted_twice(store):
     assert len(store.posts()) == 8
 
 
+def test_a_mark_belongs_to_whoever_sends_the_post(store):
+    add(store, 1, "docs")
+    add(store, 2, "tests")
+    sent = [store.post(who, "hello", once="a")["id"] for who in (1, 2, None)]
+    assert len(set(sent)) == 3
+    with pytest.raises(ValueError):
+        store.post(1, "hello", once="a" * 65)
+
+
+def test_a_post_that_is_sent_again_says_again_who_gets_it(paused):
+    first = paused.post(1, "@tests hello", once="a")
+    assert first["to"] == ["tests"] and first["held"] == ["tests"]
+    assert paused.post(1, "@tests hello", once="a") == first
+
+
 def test_a_card_the_owner_cleared_does_not_come_back_with_an_older_report(store, clock):
     window = add(store, 1, "docs")
     asked = clock()

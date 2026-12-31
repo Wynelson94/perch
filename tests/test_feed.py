@@ -79,17 +79,29 @@ def test_posts_that_came_with_a_prompt_count_once_the_turn_goes_on(feed, clock, 
     before = clock()
     clock.tick(1)
     assert feed.turn(ME, "session", None)["lines"]
-    feed.moved(ME, ["permission"], at=before)  # a report from the turn before, late
+    feed.moved(ME, at=before)  # a report from the turn before, late
+    feed.moved(ME, agent="a1")  # a subagent goes on by itself
+    feed.asks(ME, "permission", "May I?", agent="a1")
     clock.tick(1)
     assert feed.turn(ME, "session", None)["lines"]  # typed again after Esc
     clock.tick(1)
     if sign == "asks":
         feed.asks(ME, "box", "Which?")
     elif sign == "moved":
-        feed.moved(ME, ["permission"])
+        feed.moved(ME)
     else:
         feed.rest(ME)
     assert feed.turn(ME, "session", None) == {}
+
+
+def test_posts_that_came_with_an_interrupted_prompt_come_again(feed, clock):
+    """Nobody can tell whether Claude saw them. Twice is better than never."""
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    lines = feed.turn(ME, "session", None)["lines"]
+    clock.tick(1)
+    feed.rest(ME, interrupted=True)
+    assert feed.turn(ME, "session", None)["lines"] == lines
 
 
 def test_a_post_counts_only_once_the_helper_has_printed_it(feed):
@@ -143,7 +155,7 @@ def test_a_heap_of_posts_comes_in_portions(feed):
         feed.page_post(f"@docs {n} " + "x" * 480)
     seen = []
     while lines := feed.turn(ME, "session", None).get("lines"):
-        assert sum(len(line) + 1 for line in lines) <= 9_000
+        assert sum(len(line) + 1 for line in lines) <= 7_000
         seen += [line for line in lines if not line.startswith("…")]
         feed.rest(ME)
     assert [int(line.split("@docs ")[1].split()[0]) for line in seen] == list(range(30))
@@ -289,14 +301,16 @@ def test_a_new_title_follows_the_window(feed):
 def test_the_sweep_closes_windows_that_are_gone_and_tidies_their_files(feed, dead_pid):
     start(feed, title="docs")
     start(feed, pid=dead_pid, title="gone")
+    feed.page_post("hello")
     for pid in (ME, dead_pid):
+        assert feed.turn(pid, "session", None)["lines"]
         home.run_file(pid, "catch").touch()
     fresh, old = (home.run_file(ME, f"catch.{n}.new") for n in (1, 2))  # half-written
     fresh.touch()
     old.touch()
     os.utime(old, (1, 1))
     feed.sweep()
-    assert names(feed) == ["docs"]
+    assert names(feed) == ["docs"] and set(feed._joined) == set(feed._handed) == {ME}
     assert home.run_file(ME, "catch").exists() and not home.run_file(dead_pid, "catch").exists()
     assert fresh.exists() and not old.exists()
 

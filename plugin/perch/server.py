@@ -56,10 +56,16 @@ _WHO: Fields = {"pid": int, "session": str, "cwd": str}
 # What each request must hold. "?" marks a field that may be missing.
 WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "start": (Feed.start, {**_WHO, "title?": str, "source": str}),
-    "turn": (Feed.turn, {**_WHO, "title?": str, "at?": float}),
-    "asks": (Feed.asks, {"pid": int, "kind": str, "text": str, "at?": float}),
-    "moved": (Feed.moved, {"pid": int, "kinds": list, "at?": float}),
-    "rest": (Feed.rest, {"pid": int, "at?": float}),
+    "turn": (Feed.turn, {**_WHO, "title?": str, "at?": float, "typed?": bool}),
+    "asks": (
+        Feed.asks,
+        {"pid": int, "kind": str, "text": str, "at?": float, "agent?": str, "late?": bool},
+    ),
+    "moved": (Feed.moved, {"pid": int, "at?": float, "agent?": str}),
+    "rest": (
+        Feed.rest,
+        {"pid": int, "at?": float, "running?": int, "error?": str, "interrupted?": bool},
+    ),
     "end": (Feed.end, {"pid": int}),
     "listen": (Feed.listen, {**_WHO, "started": float, "got?": int}),
     "post": (Feed.post, {"pid": int, "text": str, "once?": str}),
@@ -430,8 +436,6 @@ def _fields(body: bytes, wanted: Fields) -> dict[str, Any]:
             raise ValueError
         if kind is int:
             value = _number(value)
-        if isinstance(value, list) and not all(type(item) is str for item in value):
-            raise ValueError
         fields[name.rstrip("?")] = value
     return fields
 

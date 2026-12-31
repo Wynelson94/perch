@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from . import __version__, rules, system
 from .home import home
-from .store import Refused, Store
+from .store import ALL_AGENTS, FROM_HOOKS, PROMPTS, WINDOW_KINDS, Refused, Store
 
 HOLD = 25.0  # how long a helper's call waits for a post
 HELPER_GONE = 40.0  # no call for this long: nobody is listening
@@ -32,10 +32,11 @@ class Feed:
         self._rev = 0
         self._helpers: dict[int, tuple[float, float]] = {}  # window: helper's start, last call
         self._handed: dict[int, tuple[int, float]] = {}  # window: what went with a prompt, when
+        self._joined: dict[int, float] = {}  # window: when
         self._ended: set[int] = set()
         self._codes: dict[str, float] = {}
         self._pages = 0
-        self._last_life = time.monotonic()
+        self._born = self._last_life = time.monotonic()
 
     # changes
 
@@ -60,9 +61,12 @@ class Feed:
         self, pid: int, session: str, cwd: str, title: str | None = None, source: str = "startup"
     ) -> Reply:
         self._ended.discard(pid)
+        self._joined[pid] = time.monotonic()
         if source == "resume":
             self.sweep()  # a crashed window's card can then come back
         window = self.store.start(pid, session, cwd, title, source)
+        if source == "clear":  # the questions went with the chat
+            self.store.clear_asks(pid, WINDOW_KINDS)
         self._touch()
         if window["left"]:
             return {}
@@ -82,6 +86,7 @@ class Feed:
         title: str | None = None,
         cwd: str = "",
         at: float | None = None,
+        typed: bool = False,
     ) -> Reply:
         """A prompt was sent. Rules and posts go back only if nothing else delivers them."""
         window = self.store.window(pid) or self.store.start(pid, session, cwd, title, "listen")
@@ -89,6 +94,8 @@ class Feed:
             return {}
         self.store.retitle(pid, title)
         self.store.set_state(pid, "working", at)
+        # typing there is the answer to a question without a box, too
+        self.store.clear_asks(pid, (*FROM_HOOKS, "ask") if typed else FROM_HOOKS, at)
         reply: Reply = {}
         if not window["told"]:
             reply["rules"] = self._rules(self.store.window(pid) or window)
@@ -102,29 +109,53 @@ class Feed:
         self._touch()
         return reply
 
-    def _went_on(self, pid: int, at: float | None) -> None:
+    def _went_on(self, pid: int, at: float | None, agent: str = "") -> None:
         """The turn goes on, so what went with its prompt has arrived. Esc while the hook runs
         puts the prompt back into the box, and the posts would be lost if they counted before."""
         batch, handed = self._handed.get(pid, (0, 0.0))
-        if batch and (at is None or at >= handed):
+        if batch and not agent and (at is None or at >= handed):
             self._handed.pop(pid, None)
             self.store.arrived(pid, batch)
 
-    def asks(self, pid: int, kind: str, text: str, at: float | None = None) -> Reply:
-        self._went_on(pid, at)
-        self.store.ask(pid, kind, text, at)
+    def asks(
+        self,
+        pid: int,
+        kind: str,
+        text: str,
+        at: float | None = None,
+        agent: str = "",
+        late: bool = False,
+    ) -> Reply:
+        self._went_on(pid, at, agent)
+        self.store.ask(pid, kind, text, at, agent, late)
         self._touch()
         return {}
 
-    def moved(self, pid: int, kinds: list[str], at: float | None = None) -> Reply:
-        self._went_on(pid, at)
-        self.store.clear_asks(pid, kinds, at)
+    def moved(self, pid: int, at: float | None = None, agent: str = "") -> Reply:
+        """The window went on, or one of its subagents did, so nobody waits there any more."""
+        self._went_on(pid, at, agent)
+        self.store.clear_asks(pid, at=at, agent=agent)
         self._touch()
         return {}
 
-    def rest(self, pid: int, at: float | None = None) -> Reply:
-        self.store.set_state(pid, "idle", at)
-        return self.moved(pid, ["box", "plan", "permission"], at)
+    def rest(
+        self,
+        pid: int,
+        at: float | None = None,
+        running: int = 0,
+        error: str = "",
+        interrupted: bool = False,
+    ) -> Reply:
+        """A turn ended. Its subagents can go on in the background, and wait for an answer there.
+        Who interrupts the window has seen all of its questions."""
+        agent = ALL_AGENTS if interrupted else ""
+        self._went_on(pid, at, agent)
+        self.store.set_state(pid, "idle", at, running)
+        self.store.clear_asks(pid, PROMPTS, at, agent)
+        if error:
+            self.store.ask(pid, "stopped", f"Stopped: {error}", at)
+        self._touch()
+        return {}
 
     def end(self, pid: int) -> Reply:
         self._ended.add(pid)
@@ -180,6 +211,11 @@ class Feed:
 
     def give_back(self, pid: int) -> None:
         self.store.give_back(pid)
+
+    def _helped(self, pid: int) -> bool:
+        """Whether its helper brings it posts, or may still be starting."""
+        new = time.monotonic() - self._joined.get(pid, self._born) < HELPER_GONE
+        return new or self._listening(pid)
 
     def _listening(self, pid: int) -> bool:
         return time.monotonic() - self._helpers.get(pid, (0.0, -1e9))[1] < HELPER_GONE
@@ -249,8 +285,15 @@ class Feed:
         return {"text": self._rules(window) if window else ""}
 
     def read(self, pid: int | None = None, query: str = "", limit: int = 20) -> Reply:
+        me = self.store.window(pid) if pid is not None else None
+        if pid is not None and me is None:
+            raise Refused("This window isn't on the feed. `perch join` puts it there.")
+        if me and not me["hooks"]:  # the safety catch is one of them
+            raise Refused(
+                "Perch's hooks don't answer in this window, so it can't show other people's "
+                "posts here."
+            )
         shown = self.store.snapshot()
-        me = self.store.window(pid) if pid else None
         out = ["Here now:"]
         for w in shown["windows"]:
             job = f": {w['job']}" if w.get("job") else ""
@@ -296,7 +339,8 @@ class Feed:
                 self._last_life = time.monotonic()
 
     def state(self) -> Reply:
-        return {**self.store.snapshot(), "now": self.store.now(), "version": __version__}
+        shown = self.store.snapshot(self._helped)
+        return {**shown, "now": self.store.now(), "version": __version__}
 
     def page_post(self, text: str, once: str | None = None) -> Reply:
         got = self.store.post(None, text, once)
@@ -344,9 +388,11 @@ class Feed:
             number = file.name.split(".")[0]
             if not (number.isdigit() and system.alive(int(number))) or _left_over(file):
                 file.unlink(missing_ok=True)
-        for pid in [p for p in {*self._helpers, *self._handed} if not system.alive(p)]:
+        known = {*self._helpers, *self._handed, *self._joined}
+        for pid in [pid for pid in known if not system.alive(pid)]:
             self._helpers.pop(pid, None)
             self._handed.pop(pid, None)
+            self._joined.pop(pid, None)
             self._ended.discard(pid)
         if self._pages or self.store.open_pids():
             self._last_life = time.monotonic()

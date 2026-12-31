@@ -22,11 +22,15 @@ from . import words
 from .keycheck import find_secret
 
 STALE_AFTER = 15 * 60
-PORTION = 8_000  # characters at once; Claude Code puts longer hook output into a file
+A_MOMENT = 40  # seconds that a hook may take to report after a window started or was woken
+PORTION = 7_000  # characters at once; Claude Code puts hook output over 10,000 into a file
 WAKES_PER_HOUR = 10
 PAIR_POSTS, PAIR_SECONDS = 6, 10 * 60
 CARD_LIMITS = {"job": 120, "done": 400, "next": 200}
-WINDOW_KINDS = ("box", "plan", "permission", "ask")
+PROMPTS = ("box", "plan", "permission")
+FROM_HOOKS = (*PROMPTS, "stopped")  # cards that go when the window goes on
+WINDOW_KINDS = (*FROM_HOOKS, "ask")
+ALL_AGENTS = "*"  # the window and its subagents
 EVERYONE = ("all", "everyone")
 
 BIRDS = """wren finch heron lark swift raven owl crane dove egret falcon gull hawk ibis kestrel
@@ -49,6 +53,7 @@ CREATE TABLE windows (
     id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL, folder TEXT NOT NULL,
     title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL,
     state TEXT NOT NULL, state_at REAL NOT NULL, heard_at REAL NOT NULL DEFAULT 0,
+    running INTEGER NOT NULL DEFAULT 0,
     told INTEGER NOT NULL DEFAULT 0, hooks INTEGER NOT NULL DEFAULT 0,
     private INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, closed_at REAL,
     job TEXT, step INTEGER, total INTEGER, done TEXT, next TEXT, card_at REAL NOT NULL DEFAULT 0
@@ -68,9 +73,11 @@ CREATE TABLE reactions (
 );
 CREATE TABLE asks (
     id INTEGER PRIMARY KEY, win INTEGER, other INTEGER, kind TEXT NOT NULL, text TEXT NOT NULL,
-    at REAL NOT NULL, cleared INTEGER NOT NULL DEFAULT 0
+    at REAL NOT NULL, agent TEXT NOT NULL DEFAULT '', cleared INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE clears (win INTEGER, kind TEXT, at REAL NOT NULL, PRIMARY KEY (win, kind));
+CREATE TABLE clears (
+    win INTEGER, kind TEXT, agent TEXT, at REAL NOT NULL, PRIMARY KEY (win, kind, agent)
+);
 CREATE TABLE wakes (batch INTEGER PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE pairs (a INTEGER, b INTEGER, after_post INTEGER NOT NULL, PRIMARY KEY (a, b));
 PRAGMA user_version = {VERSION};
@@ -217,15 +224,16 @@ class Store:
     def set_told(self, pid: int) -> None:
         self._update(pid, told=1)
 
-    def set_state(self, pid: int, state: str, at: float | None = None) -> None:
-        """What a hook reports. Reports can arrive out of order, so an older one is ignored."""
+    def set_state(self, pid: int, state: str, at: float | None = None, running: int = 0) -> None:
+        """What a hook reports. Reports can arrive out of order, so an older one is ignored.
+        `running` counts what goes on in the background while the window rests."""
         if state not in ("working", "idle"):
             raise ValueError("unknown state")
         at = self._when(at)
         with self._change():
             row = self._row(pid)
             if row and at >= row["heard_at"]:
-                self._set(row, heard_at=at, hooks=1)
+                self._set(row, heard_at=at, hooks=1, running=running)
                 if state != row["state"]:
                     self._set(row, state=state, state_at=at)
 
@@ -324,6 +332,8 @@ class Store:
     def post(self, pid: int | None, text: str, once: str | None = None) -> dict[str, Any]:
         """Add a post and work out who gets it. `pid` None is the owner, from the page. A post that
         is sent again because no answer came has the same `once`, and is not added twice."""
+        if once and len(once) > 64:
+            raise ValueError("no mark is that long")
         text = words.clean(text)
         if not text:
             raise Refused("The post is empty.")
@@ -334,9 +344,12 @@ class Store:
             sender = None if pid is None else self._poster(pid)
             if sender and _FORGED.search(_plain(text)):
                 raise Refused("That copies a label Perch puts on other people's posts. Reword it.")
-            there = self._one("SELECT id FROM posts WHERE once = ?", once)
+            there = self._one(
+                "SELECT id FROM posts WHERE once = ? AND win IS ?",
+                *(once, sender["id"] if sender else None),
+            )
             if there:
-                return {"id": there["id"], "to": [], "held": []}
+                return self._receipt(there["id"])
             targets = self._targets(sender, words.mentions(text))
             named = bool(targets) and (sender is not None or self._names_a_window(text))
             post = self._run(
@@ -345,12 +358,8 @@ class Store:
                 *((sender["id"], sender["name"], sender["emoji"]) if sender else (None,) * 3),
                 *(text, once),
             ).lastrowid
-            held = []
             for target in targets:
-                state = "waiting"
-                if sender and self._pair_is_paused(sender, target):
-                    state = "held"
-                    held.append(target["name"])
+                state = "held" if sender and self._pair_is_paused(sender, target) else "waiting"
                 wakes = "limited" if sender else "always" if named else "never"
                 self._run(
                     "INSERT INTO deliveries (post, win, wakes, state) VALUES (?, ?, ?, ?)",
@@ -358,7 +367,12 @@ class Store:
                 )
             if sender is None:
                 self._release_pairs({t["id"] for t in targets})
-            return {"id": post, "to": [t["name"] for t in targets], "held": held}
+            return self._receipt(post)
+
+    def _receipt(self, post: int | None) -> dict[str, Any]:
+        sent = self._sent(post)
+        held = [d["name"] for d in sent if d["state"] == "held"]
+        return {"id": post, "to": [d["name"] for d in sent], "held": held}
 
     def react(self, pid: int | None, post_id: int, emoji: str) -> None:
         """Add a reaction, or take it back when it is already there."""
@@ -442,7 +456,17 @@ class Store:
 
     # questions and other cards under "Needs you"
 
-    def ask(self, pid: int, kind: str, text: str, at: float | None = None) -> None:
+    def ask(
+        self,
+        pid: int,
+        kind: str,
+        text: str,
+        at: float | None = None,
+        agent: str = "",
+        late: bool = False,
+    ) -> None:
+        """`late` is Claude Code's own notice, seconds after the prompt. It says less than the
+        report of the prompt itself, so it counts only when there is no card."""
         _known(kind)
         secret = find_secret(text)
         if secret and kind == "ask":
@@ -455,35 +479,51 @@ class Store:
             row = self._here(pid) if kind == "ask" else self._row(pid)
             if row is None or row["away"]:
                 return
-            cleared = self._db.execute(
-                "SELECT at FROM clears WHERE win = ? AND kind = ?", (row["id"], kind)
-            ).fetchone()
-            if cleared and cleared["at"] >= at:
-                return  # the answer overtook the question
-            self._clear("win = ? AND kind = ?", row["id"], kind)
+            prompts = f"SELECT 1 FROM asks WHERE win = ? AND NOT cleared AND kind IN {PROMPTS}"
+            if late and self._one(prompts, row["id"]):
+                return
+            overtaken = self._one(
+                "SELECT 1 FROM clears WHERE win = ? AND kind = ? AND at >= ?"
+                " AND (agent IN (?, ?) OR ?)",
+                *(row["id"], kind, at - late, agent, ALL_AGENTS, late),
+            )
+            if overtaken:  # by its own answer
+                return
+            self._clear("win = ? AND kind = ? AND agent = ?", row["id"], kind, agent)
             self._run(
-                "INSERT INTO asks (win, kind, text, at) VALUES (?, ?, ?, ?)",
-                row["id"],
-                kind,
-                text,
-                at,
+                "INSERT INTO asks (win, kind, text, at, agent) VALUES (?, ?, ?, ?, ?)",
+                *(row["id"], kind, text, at, agent),
             )
 
-    def clear_asks(self, pid: int, kinds: Iterable[str], at: float | None = None) -> None:
+    def clear_asks(
+        self,
+        pid: int,
+        kinds: Iterable[str] = FROM_HOOKS,
+        at: float | None = None,
+        agent: str = "",
+    ) -> None:
         at, kinds = self._when(at), [_known(kind) for kind in kinds]
         with self._change():
             row = self._row(pid)
             if row is None:
                 return
             for kind in kinds:
-                self._run("INSERT OR REPLACE INTO clears VALUES (?, ?, ?)", row["id"], kind, at)
-                self._clear("win = ? AND kind = ? AND at <= ?", row["id"], kind, at)
+                self._run(
+                    "INSERT INTO clears VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT DO UPDATE SET at = max(at, excluded.at)",
+                    *(row["id"], kind, agent, at),
+                )
+                self._clear(
+                    "win = ? AND kind = ? AND at <= ? AND ? IN (agent, ?)",
+                    *(row["id"], kind, at, agent, ALL_AGENTS),
+                )
 
     def clear_ask(self, ask_id: int) -> None:
         with self._change():
             if not self._let_continue(ask_id):
                 self._run(
-                    "INSERT OR REPLACE INTO clears SELECT win, kind, ? FROM asks WHERE id = ?",
+                    "INSERT OR REPLACE INTO clears"
+                    " SELECT win, kind, agent, ? FROM asks WHERE id = ?",
                     *(self.now(), ask_id),
                 )
                 self._clear("id = ?", ask_id)
@@ -506,7 +546,8 @@ class Store:
             )
             return [self._post(row) for row in rows]
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, helped: Callable[[int], bool] = lambda pid: True) -> dict[str, Any]:
+        """`helped` says whether something brings posts to a window while nobody types there."""
         with self._change():
             self._may_wake()
             rows = {row["id"]: row for row in self._open_rows() if not row["away"]}
@@ -529,7 +570,10 @@ class Store:
                 "owner": self.owner,
                 "alerts": self.alerts,
                 "asks": asks,
-                "windows": [self._card(row, row["id"] in blocked) for row in rows.values()],
+                "windows": [
+                    self._card(row, row["id"] in blocked, helped(row["pid"]))
+                    for row in rows.values()
+                ],
                 "posts": self.posts(limit=100),
             }
 
@@ -597,6 +641,7 @@ class Store:
             "emoji": row["emoji"],
             "state": row["state"],
             "told": bool(row["told"]),
+            "hooks": bool(row["hooks"]),
             "private": bool(row["private"]),
             "left": bool(row["away"]),
         }
@@ -776,14 +821,20 @@ class Store:
 
     # what the page shows
 
-    def _card(self, row: Row, waiting: bool) -> dict[str, Any]:
-        state = "waiting" if waiting else row["state"]
-        card = {"id": row["id"], "name": row["name"], "emoji": row["emoji"], "state": state}
+    def _card(self, row: Row, waiting: bool, helped: bool) -> dict[str, Any]:
+        heard = row["hooks"] or self.now() - max(row["state_at"], row["heard_at"]) < A_MOMENT
+        card = {
+            "id": row["id"],
+            "name": row["name"],
+            "emoji": row["emoji"],
+            "state": "waiting" if waiting else row["state"],
+            "helped": bool(helped and heard),
+        }
         if row["private"]:
             return {**card, "private": True}
         quiet = self.now() - max(row["card_at"], row["state_at"])
         stale = row["state"] == "working" and quiet >= STALE_AFTER
-        fields = ("folder", "job", "step", "total", "done", "next")
+        fields = ("folder", "job", "step", "total", "done", "next", "running")
         return {
             **card,
             "private": False,
@@ -792,12 +843,15 @@ class Store:
             "stale_minutes": int(quiet // 60) if stale else None,
         }
 
-    def _post(self, row: Row) -> dict[str, Any]:
-        sent = self._all(
+    def _sent(self, post: int | None) -> list[Row]:
+        return self._all(
             "SELECT w.name, d.state FROM deliveries d JOIN windows w ON w.id = d.win"
             " WHERE d.post = ? ORDER BY w.id",
-            row["id"],
+            post,
         )
+
+    def _post(self, row: Row) -> dict[str, Any]:
+        sent = self._sent(row["id"])
         reactions = self._all(
             "SELECT emoji, count(*) AS count, max(win = 0) AS mine FROM reactions WHERE post = ?"
             " GROUP BY emoji ORDER BY min(rowid)",

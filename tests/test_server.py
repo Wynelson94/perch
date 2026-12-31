@@ -389,10 +389,12 @@ def test_requests_of_the_first_version_are_always_understood(running):
     who = {"pid": ME, "session": "talk", "cwd": "/work"}
     first = [
         ("start", {**who, "title": "docs", "source": "startup"}),
-        ("turn", {**who, "title": "docs", "at": 1.0}),
-        ("asks", {"pid": ME, "kind": "box", "text": "Which?", "at": 2.0}),
-        ("moved", {"pid": ME, "kinds": ["box", "plan", "permission"], "at": 3.0}),
-        ("rest", {"pid": ME, "at": 4.0}),
+        ("turn", {**who, "title": "docs", "at": 1.0, "typed": True}),
+        ("asks", {"pid": ME, "kind": "box", "text": "Which?", "at": 2.0, "agent": "a1"}),
+        ("asks", {"pid": ME, "kind": "permission", "text": "A prompt", "late": True}),
+        ("moved", {"pid": ME, "at": 3.0, "agent": "a1"}),
+        ("rest", {"pid": ME, "at": 4.0, "running": 1, "error": "Overloaded"}),
+        ("rest", {"pid": ME, "interrupted": True}),
         ("listen", {**who, "started": 1.0}),
         ("listen", {**who, "started": 1.0, "got": 1}),
         ("post", {"pid": ME, "text": "done"}),
@@ -413,9 +415,10 @@ def test_requests_of_the_first_version_are_always_understood(running):
     ]
     assert {name for name, _ in first} == set(server.WINDOW)
     for name, fields in first:
-        if name == "listen":  # it would wait for a post otherwise
+        if name in ("listen", "read"):  # after a wake-up a hook has to be heard first
             as_window(running.port, "/api/window/turn", who)
             as_window(running.port, "/api/window/rest", {"pid": ME})
+        if name == "listen":  # it would wait for a post otherwise
             as_page(running.port, "POST", "/api/page/post", {"text": "@docs hello"})
         status, reply = as_window(running.port, f"/api/window/{name}", fields)
         only_on_the_page = fields.get("on") is False

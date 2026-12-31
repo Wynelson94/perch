@@ -569,6 +569,7 @@ def test_private_hides_everything_but_name_and_state(store):
         "name": "docs",
         "emoji": window["emoji"],
         "state": "waiting",
+        "helped": True,
         "private": True,
     }
     assert "Client" not in str(store.snapshot()) and "folder1" not in str(store.snapshot())
