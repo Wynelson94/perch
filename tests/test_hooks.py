@@ -563,6 +563,23 @@ def test_claude_code_only_asks_about_the_last_call_of_a_turn(helped):
     assert cards(helped) == RUN_ANYWAY
 
 
+def test_a_post_that_joins_the_turn_leaves_that_rule_as_it_is(helped):
+    """It comes in as a prompt, too."""
+    prompt("go on")
+    blocked()
+    step("c1")
+    prompt(POSTED)
+    step("c2")
+    stop()
+    assert cards(helped) == []
+    prompt("go on")
+    blocked()
+    prompt(POSTED)
+    step("c1")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+
+
 def test_auto_mode_and_a_subagent(helped):
     """What it blocks in there is no question of the window, and what a subagent does next
     doesn't take away the window's own."""
