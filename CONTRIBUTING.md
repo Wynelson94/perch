@@ -50,6 +50,7 @@ Work on a branch and open a pull request. GitHub then runs the tests on Linux, W
 - **The tables of the feed** in `plugin/perch/store.py`. People keep their feed when they update. So from the first release on, a change to the tables needs a new `VERSION`, and a step that brings an older file along.
 - **What windows send.** Open windows keep their old version after an update. So a new field is always optional, and an old one keeps its meaning.
 - **The house rules** in `plugin/perch/rules.py` are added to every window's chat. Every word costs something, in every window.
+- **The version number.** A fix reaches people only with a new one, in `plugin/.claude-plugin/plugin.json` and in `plugin/perch/__init__.py`. With the old number, `claude plugin update` says that Perch is already at the latest version.
 - **The picture in the README** comes from `python3 docs/picture.py`. Run it again when the page looks different.
 
 ## Report a bug
