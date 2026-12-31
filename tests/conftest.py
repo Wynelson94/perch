@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
 import random
 import subprocess
 import sys
+import tempfile
 
 import pytest
+
+# Even something that outlives its test must not fall back to the real data folder.
+os.environ["PERCH_HOME"] = tempfile.mkdtemp(prefix="perch-tests-")
 
 
 class Clock:

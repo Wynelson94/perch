@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from perch import home
@@ -29,6 +30,11 @@ def listen(feed, pid=ME, started=1.0, wait=0.0):
 
 def names(feed):
     return [w["name"] for w in feed.state()["windows"]]
+
+
+def test_no_test_can_reach_the_real_data_folder(monkeypatch):
+    monkeypatch.undo()  # as it is after a test has ended
+    assert home.home() != Path.home() / ".perch"
 
 
 def test_starting_gives_the_house_rules(feed):
