@@ -343,6 +343,8 @@ def life(label: str) -> None:
             "after /clear it wakes", w.post("please make a file ./a.txt with the word LEMON in it")
         )
         check("and does it", "LEMON" in (w.file("a.txt") or ""), w.said())
+        if w.dialog():  # it wanted to look at the file as well, or to say that it is there
+            w.answer(ESC)
         helpers = w.helpers()
         w.type("/exit")
         gone = on_page(lambda: not w.card(), 10)
