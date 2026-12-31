@@ -54,6 +54,16 @@ def test_after_clear_the_rules_are_given_again(feed):
     assert "@docs" in start(feed, source="clear")["rules"]
 
 
+def test_windows_hear_that_the_person_has_another_name(feed):
+    """Posts are signed with it. A window that knows only the old one can't tell who that is."""
+    start(feed, title="docs")
+    feed.page_owner("Sam")  # as before
+    assert feed.turn(ME, "session", None) == {}
+    feed.page_owner("Alex")
+    assert '"Alex, on the Perch page:"' in feed.turn(ME, "session", None)["rules"]
+    assert feed.turn(ME, "session", None) == {}
+
+
 def test_a_window_names_itself_unless_someone_did(feed):
     own = "until it has named itself"
     got = start(feed)
@@ -62,6 +72,34 @@ def test_a_window_names_itself_unless_someone_did(feed):
     got = start(feed, source="clear")
     assert "as @crumbs 🥐." in got["rules"] and "this window is @crumbs 🥐." in got["note"]
     assert own not in got["rules"] and own not in start(feed, 2, "docs")["rules"]
+
+
+def test_a_window_is_asked_for_its_name_once_it_knows_its_job(feed):
+    """The rules alone made one of six real windows pick one. Asked like this, all six did."""
+    start(feed)
+    said = feed.card(ME, job="Fix the header", step=1, total=3)["text"]
+    assert "What would this window like to be called? `perch name WORD EMOJI`" in said
+    assert feed.card(ME, step=2)["text"] == "Card updated."  # not each time
+    assert "called?" in feed.card(ME, step=3)["text"]  # but once more at the end
+    assert "called?" in feed.card(ME, job="Bake bread")["text"]
+    feed.name(ME, "crumbs", "🥐")
+    assert feed.card(ME, job="Bake more bread")["text"] == "Card updated."
+
+
+def test_after_the_last_step_a_window_is_asked_how_it_went(feed, clock):
+    start(feed, title="docs")
+    feed.card(ME, job="Fix the header", step=1, total=3)
+    said = feed.card(ME, step=3, done="it was the font")["text"]
+    assert said == (
+        "Card updated. That was the last step. How did it go? `perch post 'text'` tells the others."
+    )
+    assert feed.card(ME, step=3, done="it was the font, really")["text"] == "Card updated."
+    feed.post(ME, "The font was the culprit 🕵️")
+    assert feed.card(ME, job="Next one", step=1, total=1)["text"] == "Card updated."  # just told
+    clock.tick(11 * 60)
+    assert "How did it go?" in feed.card(ME, job="Another", step=1, total=1)["text"]
+    feed.private(ME, True)
+    assert feed.card(ME, job="Private", step=1, total=1)["text"] == "Card updated."
 
 
 def test_the_person_is_told_how_to_open_the_page_only_when_it_is_closed(feed):

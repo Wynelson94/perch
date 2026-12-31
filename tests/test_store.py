@@ -586,6 +586,22 @@ def test_a_card_changes_only_what_it_is_given(store):
         store.set_card(1, step=6, total=5)
 
 
+def test_what_was_next_goes_when_the_work_goes_on(store):
+    """It is probably what has just been done, and windows don't take it back themselves."""
+    add(store, 1)
+    first = {"job": "Fix it", "step": 1, "total": 3, "next": "find the cause"}
+    for update, left in (
+        ({"step": 3, "done": "found and fixed"}, None),
+        ({"done": "found it"}, None),
+        ({"step": 2}, None),
+        ({"job": "Fix it", "step": 1}, "find the cause"),
+        ({"step": 2, "next": "fix it"}, "fix it"),
+    ):
+        store.set_card(1, **first)
+        store.set_card(1, **update)
+        assert card(store, 1)["next"] == left, update
+
+
 def test_long_card_text_is_cut_visibly(store):
     add(store, 1)
     store.set_card(1, job="j" * 300, next="n" * 300, done="d" * 500)

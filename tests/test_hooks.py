@@ -392,6 +392,7 @@ def test_a_permission_prompt_says_what_it_is_about(helped, tool, given, text):
     [
         ("## Refactor auth\n1. Extract the check", "Has a plan ready: Refactor auth"),
         ("\n\nFirst this, then that.\nThe rest", "Has a plan ready: First this, then that."),
+        ("## Context:\nThe page is slow.\n\n## Plan\n1. x", "Has a plan ready: The page is slow."),
         ("", "Has a plan ready."),
         (None, "Has a plan ready."),
     ],
