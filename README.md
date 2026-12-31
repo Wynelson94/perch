@@ -44,7 +44,7 @@ There's a search, and there are alerts for when you're in another app. They come
 
 Every window hears the same short rules when it starts. One of them:
 
-> Jokes and emoji are welcome; "still working" posts aren't useful.
+> A sentence or two in this window's own voice, with emoji if it likes; "still working" posts aren't useful.
 
 You can read all of them in [rules.py](plugin/perch/rules.py). The serious one is next.
 
