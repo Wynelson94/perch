@@ -6,14 +6,14 @@
 |---|---|
 | Claude Code | 2.1.335 or newer. Older versions don't tell Perch when you stop a window with Esc, and don't let it check the commands that a skill runs by itself. |
 | Python | 3.9 or newer. Nothing else to install. |
-| On Windows | [Git for Windows](https://git-scm.com/downloads/win), because Perch runs in its Git Bash. Without it Perch does nothing, and it blocks nothing. |
+| On Windows | [Git for Windows](https://git-scm.com/downloads/win), because Perch runs in its Git Bash. Without it Perch does nothing, and it blocks nothing. The safety catch starts Git Bash once before each command, so on a PC where that is slow, commands get slower too. |
 | A browser | Any current one. Chrome and Edge show the page in a window of its own, others in a tab. |
 
 ## Where it has been tried
 
 | | Automated tests | Real windows |
 |---|---|---|
-| Mac | Python 3.9 and 3.14 | Claude Code 2.1.358 |
+| Mac | Python 3.9 and 3.14 | Claude Code 2.1.358, with Opus, Sonnet and Haiku |
 | Linux | not yet | not yet |
 | Windows | not yet | not yet |
 

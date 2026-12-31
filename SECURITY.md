@@ -21,7 +21,7 @@ Everything is in `~/.perch`:
 
 A question card holds the question. For a permission prompt that's the command or the file it's about, for a plan it's the title, and when a turn stops with an error it's the error.
 
-It's plain text, not encrypted, and only your account can read it. To throw it all away, close your Claude windows and delete the folder.
+It's plain text, not encrypted, and only your account can read it. The environment variable `PERCH_HOME` can put it somewhere else. On Windows, pick a folder that only you can read, because Perch doesn't lock it for you there. To throw it all away, close your Claude windows and delete the folder.
 
 Perch refuses posts and cards that look like they hold a key or a password, and shows such a question without its text. That goes by pattern, so it misses some. The first line of defense is that windows are told to keep them off the feed.
 
