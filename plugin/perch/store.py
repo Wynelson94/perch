@@ -199,8 +199,11 @@ class Store:
     ) -> dict[str, Any]:
         """Join, keep the card this window already has, or get back the one its talk had."""
         title = _title(title)
-        folder = words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1])
+        cwd = cwd.rstrip("\\/")
+        folder = words.clean(re.split(r"[\\/]", cwd)[-1])
         folder = "" if find_secret(folder) else _cut(folder, 60)
+        if cwd == os.path.expanduser("~"):  # its name is the account's, often a person's
+            folder = "home folder"
         with self._change():
             row, private = self._row(pid), False
             if row is not None and row["session"] != session and source in ("startup", "resume"):

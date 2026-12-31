@@ -164,6 +164,20 @@ def test_a_post_that_still_waits_stays_with_a_window_that_became_private(store):
     assert [line.split(": ")[1] for line in store.take(9)] == ["@tests the first one"]
 
 
+@pytest.mark.parametrize(
+    "cwd, shown",
+    [
+        *[("/Users/sam", "home folder"), ("/Users/sam/", "home folder")],
+        *[("/Users/sam/docs", "docs"), ("/work/sam", "sam"), ("/Users/samira", "samira")],
+    ],
+)
+def test_the_home_folder_doesnt_show_the_name_of_the_account(store, monkeypatch, cwd, shown):
+    """Many windows start there, and people share pictures of their screen."""
+    monkeypatch.setenv("USERPROFILE" if sys.platform == "win32" else "HOME", "/Users/sam")
+    store.start(1, "talk", cwd, None, "startup")
+    assert store.snapshot()["windows"][0]["folder"] == shown
+
+
 def test_a_window_at_work_stays_at_work_when_a_delivery_failed(store):
     add(store, 1, "docs")
     store.set_state(1, "working")
