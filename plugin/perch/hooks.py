@@ -103,8 +103,9 @@ def _prompt(event: Event, pid: int, at: float) -> Event | None:
     text = str(event.get("prompt") or "")
     post = bool(_POST.search(text))
     typed = not (post or _AUTOMATIC.match(text) or _scheduled(pid, text))
+    if not run_file(pid, "turn").exists():  # or this prompt only joins the running one
+        remove(run_file(pid, "blocked"))  # what a new turn does doesn't answer "Run anyway?"
     catch.turn_starts(pid, typed)
-    remove(run_file(pid, "blocked"))  # what this turn does doesn't answer "Run anyway?"
     if post:
         catch.post_entered(pid)
     got = _tell("turn", pid, **_where(event), at=at, typed=typed)
