@@ -183,6 +183,19 @@ def test_where_nobody_is_asked_it_says_no(perch, mode):
     assert decision(perch("catch", given=said)) == "ask"
 
 
+@pytest.mark.skipif(not shutil.which("bash"), reason="only bash takes them from outside")
+@pytest.mark.parametrize("option", ["errexit", "noglob", "nounset"])
+def test_options_that_every_bash_gets_change_nothing(perch, programs, option):
+    """A person can export them. A launcher that ends early would get every command blocked."""
+    bash = {"shell": [shutil.which("bash")], "SHELLOPTS": option}
+    assert perch("catch", given=RM, **bash) == NOTHING
+    marks("posts", "catch", "turn", "tell.a1")
+    programs("python3", "exit 9")
+    assert decision(perch("catch", given=LS, **bash)) == "ask"
+    programs("python3", "echo heard")
+    assert perch("moved", **bash) == (0, "heard\n", "")
+
+
 # which Python
 
 
