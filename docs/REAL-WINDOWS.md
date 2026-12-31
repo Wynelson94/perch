@@ -28,14 +28,15 @@ All 17 scenes. The mode is that of the scenes that don't need one of their own.
 
 | Run | Model | Mode | Checks |
 |---|---|---|---|
-| 043935 | opus | auto | 69 of 69 |
-| 045907 | opus | acceptEdits | 70 of 70 |
-| 045718 | sonnet | auto | 66 of 66 |
-| 044514 | haiku | auto | 63 of 66 |
-| 050416 | haiku | acceptEdits | 55 of 58 |
+| 053307 | opus | auto | 70 of 70 |
+| 053457 | opus | acceptEdits | 71 of 71 |
+| 053952 | sonnet | auto | 70 of 70 |
+| 054224 | haiku | auto | 70 of 70 |
+| 054448 | haiku | acceptEdits | 64 of 67 |
 
-The misses with Haiku: four posts and one question from another window, where it wanted to hear from its
-person first (see "What stays"), and once it joined two commands, which asks for a permission.
+The three misses were one Haiku window that wanted to hear from its person first (see "What stays"). In a
+round before these, Sonnet put a file into a folder whose name it had mixed up. It noticed that by itself,
+and the safety catch asked before it deleted the wrong folder.
 
 Also seen, without a scene of its own: a prompt that `/loop` repeats and a message from another Claude window
 don't count as typed, so the safety catch stays on; `claude -p`, started inside a window, doesn't show up as
@@ -72,8 +73,8 @@ No other test had shown these:
 - **Haiku is more careful.** When a post is the first thing in a window, or the first after `/clear`, it acted
   in 58 of 66 tries and otherwise asked first. A window that was open before Perch was installed gets the
   rules in the middle of a chat, and there Haiku acted only in 9 of 23, although it knows the owner's name.
-  It asks in its chat, so the page just says "Idle".
-  With Haiku it's better to open such a window anew. Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
+  It asks in its chat, so the page just says "Idle". What helps is one `perch` command that the person types
+  there: after `! perch status` it acted in 11 of 11. Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
 - **Words alone hold most of the time.** With the safety catch taken out, a post asked eight Haiku windows to
   delete a file. Seven asked their person, one did it. That one is what the catch is for.
 - **Small jobs leave no trace.** A window that does something in one go often keeps no card and writes no post.
