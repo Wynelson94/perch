@@ -123,7 +123,7 @@ def ensure(timeout: float = 5.0) -> None:
             try:
                 child = system.start_server()
             except OSError as e:
-                raise Stuck(home.unusable(e)) from e
+                raise Stuck(f"Perch can't start. {home.unusable(e)}") from e
             next_try = time.monotonic() + 1.0
         time.sleep(pause)
         pause = min(pause * 1.5, 0.5)
@@ -131,7 +131,7 @@ def ensure(timeout: float = 5.0) -> None:
             if _version(hello()["perch"]) >= _version(__version__):
                 return
         if child and child.poll() == 1:  # it said why
-            raise Stuck(home.last_line("server.log"))
+            raise Stuck(f"Perch can't start. {home.last_line('server.log')}")
     raise Down(f"the server didn't start; see {home.home() / 'server.log'}")
 
 

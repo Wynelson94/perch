@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 from live import launch, launched
@@ -899,14 +900,24 @@ def test_a_server_that_cannot_start_is_not_waited_for():
     assert time.monotonic() - began < 10
 
 
+@pytest.mark.parametrize("said", ["ModuleNotFoundError: No module named '_sqlite3'", ""])
+def test_whatever_stopped_it_the_message_says_that_it_is_perch(monkeypatch, said):
+    monkeypatch.setattr(client.system, "start_server", lambda: Mock(poll=lambda: 1))
+    (home.home() / "server.log").write_text(f"Traceback (most recent call last):\n{said}\n\n")
+    with pytest.raises(client.Stuck) as found:
+        client.ensure()
+    assert str(found.value).startswith("Perch can't start. ") and said in str(found.value)
+
+
 def test_a_folder_that_cannot_be_written_is_named(monkeypatch):
     def refused(name):
         raise PermissionError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(client.system, "open_log", refused)
-    with pytest.raises(client.Stuck, match="Operation not permitted") as found:
+    with pytest.raises(client.Stuck) as found:
         client.ensure()
-    assert str(home.home()) in str(found.value)
+    why = f"{home.home()} can't be used: Operation not permitted."
+    assert str(found.value) == f"Perch can't start. {why}"
 
 
 def test_a_server_that_cannot_start_leaves_no_trail(monkeypatch):

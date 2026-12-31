@@ -32,7 +32,7 @@ def home() -> Path:
 
 def unusable(error: Exception) -> str:
     """What the person reads when this folder doesn't work."""
-    return f"Perch can't use {place()}: {getattr(error, 'strerror', None) or error}."
+    return f"{place()} can't be used: {getattr(error, 'strerror', None) or error}."
 
 
 def run_file(pid: int, kind: str) -> Path:
