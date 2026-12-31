@@ -15,7 +15,7 @@
 |---|---|---|
 | Mac | Python 3.9 and 3.14 | Claude Code 2.1.358. All [19 scenes](docs/REAL-WINDOWS.md) with Opus, Sonnet and Haiku |
 | Linux | Debian 12 and 13, Ubuntu 24.04, Fedora 45, Rocky Linux 9 and Alpine 3.25, in containers, with Python 3.9 to 3.15 | not yet |
-| Windows | not yet | not yet |
+| Windows | not ready: at least 50 of 4,400 still fail, with Python 3.9 and 3.14 on GitHub's computers | not yet |
 
 ## Kinds of windows
 

@@ -2,26 +2,28 @@
 
 What changed in Perch, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), loosely.
 
-## [0.1.4] - not released yet
+## [0.1.4] - 2026-12-31
+
+The first public version. The ones below only ran on my own computer.
 
 ### Added
 
 - **The name a window picks** is on its terminal's tab and in `/resume`, too. A name you gave it with `/rename` stays.
 
-## [0.1.3] - not released yet
+## [0.1.3] - 2026-12-31
 
 ### Added
 
 - **A dark page** on a computer that is set to dark. It changes with your computer, so there's nothing to switch.
 
-## [0.1.2] - not released yet
+## [0.1.2] - 2026-12-31
 
 ### Fixed
 
 - **"Works alone" lets no release slip through.** A tag asks however it's written, and so does a push from a branch called `production`, `live` or the like.
 - **Pull requests through a connector** go without a yes only in the window's own project.
 
-## [0.1.1] - not released yet
+## [0.1.1] - 2026-12-31
 
 ### Added
 
@@ -31,7 +33,7 @@ What changed in Perch, newest first. The format follows [Keep a Changelog](https
 
 - **The safety catch sees more:** what `git rebase --exec` and `git bisect run` start, what a `trap` would push or publish, and edits in Perch's own folder.
 
-## [0.1.0] - not released yet
+## [0.1.0] - 2026-12-30
 
 The first version.
 

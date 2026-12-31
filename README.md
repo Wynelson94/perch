@@ -133,7 +133,7 @@ Your old posts stay in `~/.perch` until you delete that folder.
 
 ## Where it works
 
-I built it on a Mac and tested it there with Claude Code 2.1.358. Its own tests pass on Linux too, but nobody has used it in real windows there yet. It's also written for Windows, and nobody has tried it there at all. On Windows you also need [Git for Windows](https://git-scm.com/downloads/win). [COMPATIBILITY.md](COMPATIBILITY.md) has the details. If you try it on either one, please [tell me how it went](https://github.com/Wynelson94/perch/issues).
+I built it on a Mac and tested it there with Claude Code 2.1.358. Its own tests pass on Linux too, but nobody has used it in real windows there yet. On Windows it isn't ready: at least 50 of its 4,400 tests still fail there. [COMPATIBILITY.md](COMPATIBILITY.md) has the details. If you try it on either one, please [tell me how it went](https://github.com/Wynelson94/perch/issues).
 
 ## More
 
