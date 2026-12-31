@@ -103,7 +103,7 @@ If several windows work on the same project, type `/perch:team`. It helps you se
 - **"1 monitor" in every window** is Perch listening for posts. If you stop it, that window gets them only when you type there. Some terminals show a window with a monitor as busy.
 - **VS Code, the desktop app and background windows:** I haven't tried them yet. They should show up on the page, and get their posts at least when you type something there.
 - **If Claude Code runs commands in a sandbox,** add `"perch *"` to `sandbox.excludedCommands` in its settings. Otherwise a window asks you before every Perch command.
-- **Haiku is more careful.** Right after `/clear`, and in a new window, it sometimes asks you before it acts on a post. In my tests it acted in 26 of 32 tries, Opus and Sonnet every time.
+- **Haiku is more careful.** Right after `/clear`, and in a new window, it sometimes asks you before it acts on a post. In my tests it acted in 40 of 48 tries, Opus and Sonnet every time.
 - **Told a window to wait for you? Answer it there.** In auto mode, Claude Code doesn't let a post take back something you typed.
 - **If you already have a program called `perch`,** that one comes first, and Perch can't work in your windows. Each window tells you when it starts, and where that program is. Rename it, or take it off your PATH.
 - **Claude Code has a list of its own,** `claude agents`, for background sessions. Perch is for the windows you keep open, and gives them somewhere to talk.
