@@ -674,7 +674,7 @@ class _Check:
             return self.deletes(_path(args)[-1:], cwd) if same else None
         path = _path(args) or [word[2:] for word in args if word[:2] == "--"]
         if path[:1] == ["api"]:
-            return _api(args, command.stdin, self.text)
+            return self.api(args, command.stdin)
         if ":".join(path[:2]) in own:
             return None
         for i, word in enumerate(path[: _DEPTH.get(name, 2)]):
@@ -790,12 +790,31 @@ class _Check:
             if option or (word == "-q" and name in ("clickhouse-client", "snowsql", "sqlcmd")):
                 texts.append((option and word[option.end() :]) or after)
         for text in texts:
-            named = re.fullmatch(r"\s*\$\{?(\w+)\}?\s*", text)
-            stands_for = (named and self.values.get(named[1])) or [text]
-            self.read += len(stands_for)
-            if any(_SQL_UNSEEN.search(one) or _changes(one) for one in stands_for):
+            if any(_SQL_UNSEEN.search(one) or _changes(one) for one in self.stands_for(text)):
                 return DATABASE
         return DATABASE if any(map(_changes, args)) else None
+
+    def api(self, args: list[str], stdin: str | None) -> str | None:
+        """`gh api` and `glab api`, which can do anything there."""
+        text = " ".join(args)
+        method = re.search(r"(?:^| )(?:-X|--method)[ =]?(\S+)", text)
+        if method:
+            return None if method[1].upper() == "GET" else CHANGES
+        if "graphql" in args:
+            query = [
+                one for word in args if word[:6] == "query=" for one in self.stands_for(word[6:])
+            ]
+            unseen = any(one[:1] == "$" for one in query) and "<<" not in self.text
+            unseen = unseen or (stdin is None and bool(re.search("=@|--input", text)))
+            return CHANGES if unseen or re.search(r"\bmutation\b", self.text) else None
+        return CHANGES if re.search(r"(?:^| )(-[fF]|--(raw-)?field|--input)", text) else None
+
+    def stands_for(self, text: str) -> list[str]:
+        """A text that is nothing but a name can be all that this name is ever set to."""
+        name = re.fullmatch(r"\s*\$\{?(\w+)\}?\s*", text)
+        values = (name and self.values.get(name[1])) or [text]
+        self.read += len(values)
+        return values
 
     # git
 
@@ -972,18 +991,6 @@ def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool
         return not _FOR_EACH & {*words}
     looks = (_LOOKS | {"logs", "ps", "images"}) & {*words[1:3]}
     return name in _READERS or (name not in _TOOLS and bool(looks))
-
-
-def _api(args: list[str], stdin: str | None, whole: str) -> str | None:
-    """`gh api` and `glab api`, which can do anything there."""
-    text = " ".join(args)
-    method = re.search(r"(?:^| )(?:-X|--method)[ =]?(\w+)", text)
-    if method:
-        return None if method[1].upper() == "GET" else CHANGES
-    if "graphql" in args:
-        unseen = stdin is None and re.search("=@|--input", text)
-        return CHANGES if unseen or re.search(r"\bmutation\b", whole) else None
-    return CHANGES if re.search(r"(?:^| )(-[fF]|--(raw-)?field|--input)", text) else None
 
 
 def _curl(args: list[str]) -> str | None:
