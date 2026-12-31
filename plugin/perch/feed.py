@@ -53,7 +53,9 @@ class Feed:
 
     # what hooks report
 
-    def start(self, pid: int, session: str, cwd: str, title: str | None, source: str) -> Reply:
+    def start(
+        self, pid: int, session: str, cwd: str, title: str | None = None, source: str = "startup"
+    ) -> Reply:
         self._ended.discard(pid)
         if source == "resume":
             self.sweep()  # a crashed window's card can then come back
@@ -71,7 +73,12 @@ class Feed:
         return reply
 
     def turn(
-        self, pid: int, session: str, title: str | None, cwd: str = "", at: float | None = None
+        self,
+        pid: int,
+        session: str,
+        title: str | None = None,
+        cwd: str = "",
+        at: float | None = None,
     ) -> Reply:
         """A prompt was sent. Rules and posts go back only if nothing else delivers them."""
         window = self.store.window(pid) or self.store.start(pid, session, cwd, title, "listen")

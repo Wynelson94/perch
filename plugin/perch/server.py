@@ -1,0 +1,364 @@
+"""The local server: who may ask, and which question goes where. The rules are in store.py."""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import socket
+import socketserver
+import sys
+import threading
+import time
+from hmac import compare_digest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
+
+from . import __version__, home, system
+from .feed import Feed
+from .store import Refused, Store
+
+ADDRESS = "127.0.0.1"  # this computer only; never a setting
+FIRST_PORT, PORTS = 47717, 10
+BODY_MAX = 64 * 1024
+HERE = Path(__file__).resolve().parent
+
+SAFETY = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+}
+PAGE_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+Fields = dict[str, type]
+_WHO: Fields = {"pid": int, "session": str, "cwd": str}
+
+# What each request must hold. "?" marks a field that may be missing.
+WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
+    "start": (Feed.start, {**_WHO, "title?": str, "source": str}),
+    "turn": (Feed.turn, {**_WHO, "title?": str, "at?": float}),
+    "asks": (Feed.asks, {"pid": int, "kind": str, "text": str, "at?": float}),
+    "moved": (Feed.moved, {"pid": int, "kinds": list, "at?": float}),
+    "rest": (Feed.rest, {"pid": int, "at?": float}),
+    "end": (Feed.end, {"pid": int}),
+    "listen": (Feed.listen, {**_WHO, "started": float}),
+    "post": (Feed.post, {"pid": int, "text": str}),
+    "card": (
+        Feed.card,
+        {"pid": int, "job?": str, "step?": int, "total?": int, "done?": str, "next?": str},
+    ),
+    "ask": (Feed.ask, {"pid": int, "text?": str, "done?": bool}),
+    "read": (Feed.read, {"pid?": int, "query?": str, "limit?": int}),
+    "react": (Feed.react, {"pid": int, "post": int, "emoji": str}),
+    "name": (Feed.name, {"pid": int, "name": str, "emoji?": str}),
+    "private": (Feed.private, {"pid": int, "on": bool}),
+    "leave": (Feed.leave, {"pid": int}),
+    "join": (Feed.join, _WHO),
+}
+PAGE: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
+    "post": (Feed.page_post, {"text": str}),
+    "react": (Feed.page_react, {"post": int, "emoji": str}),
+    "clear": (Feed.page_clear, {"id": int}),
+    "allow": (Feed.page_allow, {"id": int}),
+    "private": (Feed.page_private, {"id": int, "on": bool}),
+    "owner": (Feed.page_owner, {"name": str}),
+}
+
+
+class Busy(Exception):
+    """Another server already has this data folder."""
+
+
+class _Stop(Exception):
+    def __init__(self, status: int, error: str) -> None:
+        super().__init__(error)
+        self.status = status
+
+
+class Perch(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"  # on Windows it would let another program share the port
+
+    def __init__(self, idle_exit: float = 600.0, sweep_every: float = 5.0) -> None:
+        self.idle_exit, self.sweep_every = idle_exit, sweep_every
+        held = system.lock(home.home() / "server.lock")
+        if held is None:
+            raise Busy
+        self._held = held  # before the database is touched
+        self.feed = Feed(Store(home.home() / "feed.db"))
+        self.key, self.page_key = home.key(), home.page_key()
+        self.files = {
+            path: ((HERE / "web" / name).read_bytes(), kind)
+            for path, (name, kind) in PAGE_FILES.items()
+        }
+        self._working = threading.Condition()
+        self._requests = 0
+        first = int(os.environ.get("PERCH_PORT") or FIRST_PORT)  # tests keep out of the way
+        for port in range(first, first + PORTS):
+            try:
+                super().__init__((ADDRESS, port), Handler)
+                break
+            except OSError:
+                if port == first + PORTS - 1:
+                    self._let_go()
+                    raise
+        self.port = int(self.server_address[1])
+        home.write_private(home.home() / "port", str(self.port))
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        # not HTTPServer's own version: that one looks this computer's name up on the network
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = ADDRESS, self.server_address[1]
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Name the kind of problem and the place, never what was in the request."""
+        error = sys.exc_info()[1]
+        if isinstance(error, (ConnectionError, TimeoutError, socket.timeout)):
+            return
+        place = error.__traceback__ if error else None
+        while place and place.tb_next:
+            place = place.tb_next
+        where = f"{Path(place.tb_frame.f_code.co_filename).name}:{place.tb_lineno}" if place else ""
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), type(error).__name__, where, file=sys.stderr)
+
+    def run(self) -> None:
+        threading.Thread(target=self._look_after, daemon=True).start()
+        try:
+            self.serve_forever(poll_interval=0.1)
+        finally:
+            self.feed.close()
+            with self._working:
+                self._working.wait_for(lambda: self._requests == 0, 2)
+            self.server_close()
+            (home.home() / "port").unlink(missing_ok=True)
+            self._let_go()
+
+    def _let_go(self) -> None:
+        self.feed.store.close()
+        self._held.close()
+
+    def stop(self) -> None:
+        self.feed.close()
+        self.shutdown()
+
+    def _look_after(self) -> None:
+        while not self.feed.closing:
+            time.sleep(self.sweep_every)
+            if self.feed.closing:
+                return
+            self.feed.sweep()
+            if self.feed.alone_for() > self.idle_exit:
+                self.stop()
+
+    def count(self, change: int) -> None:
+        with self._working:
+            self._requests += change
+            self._working.notify_all()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    server: Perch
+
+    def do_GET(self) -> None:
+        self._answer()
+
+    def do_POST(self) -> None:
+        self._answer()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        self.close_connection = True
+        self._reply(int(code), {"error": "Perch doesn't do that."})
+
+    def _reply(self, status: int, body: dict[str, Any] | bytes, kind: str = "") -> None:
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self._head(status, kind or "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _head(self, status: int, kind: str) -> None:
+        self.send_response_only(status)
+        self.send_header("Content-Type", kind)
+        for name, value in SAFETY.items():
+            self.send_header(name, value)
+
+    def _answer(self) -> None:
+        self.server.count(1)
+        try:
+            self._route()
+        except Refused as e:
+            self._reply(409, {"error": str(e)})
+        except _Stop as e:
+            self._reply(e.status, {"error": str(e)})
+        except ValueError:
+            self._reply(400, {"error": "Perch doesn't understand that request."})
+        except OSError:  # the other side hung up
+            raise
+        except Exception:
+            self.server.handle_error(None, None)
+            self.close_connection = True
+            self._reply(500, {"error": "Something went wrong in Perch."})
+        finally:
+            self.server.count(-1)
+
+    def _route(self) -> None:
+        body = self._body()
+        self._same_site()
+        url = urlsplit(self.path)
+        method, path = self.command, url.path
+        if method == "GET" and path in self.server.files:
+            self._reply(200, *self.server.files[path])
+        elif method == "GET" and path == "/api/hello":
+            nonce = parse_qs(url.query).get("n", [""])[0][:100]
+            self._reply(200, {"perch": __version__, "proof": home.proof(nonce)})
+        elif method == "POST" and path == "/api/page/enter":
+            if not self.server.feed.enter(_fields(body, {"code": str})["code"]):
+                raise _Stop(403, "That link has been used or is too old.")
+            self._reply(200, {"key": self.server.page_key})
+        elif path.startswith("/api/page/"):
+            self._allow(self.headers.get("X-Perch", ""), self.server.page_key)
+            self._page(method, path[len("/api/page/") :], parse_qs(url.query), body)
+        elif path.startswith("/api/") and method == "POST":
+            self._allow(self.headers.get("Authorization", ""), f"Bearer {self.server.key}")
+            self._window(path[len("/api/") :], body)
+        else:
+            raise _Stop(404, "There is nothing here.")
+
+    def _body(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= length <= BODY_MAX:
+            self.close_connection = True
+            raise _Stop(413, "That is too much at once.")
+        return self.rfile.read(length)
+
+    def _same_site(self) -> None:
+        """Another website open in the browser must not reach Perch, even by a trick with names."""
+        hosts = {f"{name}:{self.server.port}" for name in (ADDRESS, "localhost")}
+        origin = self.headers.get("Origin")
+        if (
+            self.headers.get("Host") not in hosts
+            or (origin is not None and origin not in {f"http://{host}" for host in hosts})
+            or self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
+        ):
+            raise _Stop(403, "Not from here.")
+
+    def _allow(self, given: str, wanted: str) -> None:
+        if not compare_digest(given.encode(), wanted.encode()):
+            raise _Stop(403, "Not without the key.")
+
+    def _window(self, name: str, body: bytes) -> None:
+        feed = self.server.feed
+        if name == "code":
+            self._reply(200, feed.code())
+        elif name == "status":
+            self._reply(200, {**feed.status(), "pid": os.getpid(), "port": self.server.port})
+        elif name == "quit":
+            self._reply(200, {})
+            threading.Thread(target=self.server.stop, daemon=True).start()
+        elif name.startswith("window/") and name[7:] in WINDOW:
+            action, wanted = WINDOW[name[7:]]
+            fields = _fields(body, wanted)
+            if action is Feed.listen:
+                self._listen(fields)
+            else:
+                self._reply(200, action(feed, **fields))
+        else:
+            raise _Stop(404, "There is nothing here.")
+
+    def _listen(self, fields: dict[str, Any]) -> None:
+        reply = self.server.feed.listen(**fields, gone=self._gone)
+        try:
+            self._reply(200, reply)
+        except OSError:
+            if "lines" in reply:
+                self.server.feed.give_back(fields["pid"])
+            raise
+
+    def _gone(self) -> bool:
+        """Whether the other side has hung up."""
+        try:
+            waiting = select.select([self.connection], [], [], 0)[0]
+            return bool(waiting) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _page(self, method: str, name: str, query: dict[str, list[str]], body: bytes) -> None:
+        feed = self.server.feed
+        if method == "POST" and name in PAGE:
+            action, wanted = PAGE[name]
+            self._reply(200, action(feed, **_fields(body, wanted)))
+        elif method == "GET" and name == "state":
+            self._reply(200, feed.state())
+        elif method == "GET" and name == "posts":
+            before = int(query["before"][0]) if "before" in query else None
+            limit = int(query.get("limit", ["50"])[0])
+            found = feed.store.posts(query.get("q", [""])[0], before, limit)
+            self._reply(200, {"posts": found})
+        elif method == "GET" and name == "live":
+            self._live()
+        else:
+            raise _Stop(404, "There is nothing here.")
+
+    def _live(self) -> None:
+        """Tell the page that something changed; it then asks for the state."""
+        self.close_connection = True
+        self._head(200, "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        feed, seen = self.server.feed, -1
+        with feed.page():
+            while not feed.closing and not self._gone():
+                now = feed.next_change(seen, 0 if seen < 0 else 15)
+                self.wfile.write(
+                    b": still here\n\n" if now == seen else f"data: {now}\n\n".encode()
+                )
+                seen = now
+
+
+def _fields(body: bytes, wanted: Fields) -> dict[str, Any]:
+    """Only the known fields, each of the right type. Newer clients may send more."""
+    given = json.loads(body)
+    if not isinstance(given, dict):
+        raise ValueError
+    fields = {}
+    for name, kind in wanted.items():
+        value = given.get(name.rstrip("?"))
+        if value is None and name.endswith("?"):
+            continue
+        if kind is float and type(value) is int:
+            value = float(value)
+        if type(value) is not kind:
+            raise ValueError
+        if isinstance(value, list) and not all(type(item) is str for item in value):
+            raise ValueError
+        fields[name.rstrip("?")] = value
+    return fields
+
+
+def serve() -> int:
+    try:
+        perch = Perch()
+    except Busy:
+        return 0
+    perch.run()
+    return 0
