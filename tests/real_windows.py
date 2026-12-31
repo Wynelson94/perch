@@ -541,26 +541,38 @@ def late(label: str) -> None:
         check("and then a post works", "LATE" in (w.file("late.txt") or ""), w.said())
 
 
-def hooks_off(label: str) -> None:
-    """Someone turns all hooks off while the window is open, and with them the safety catch."""
+def hooks_off(label: str, busy: bool) -> None:
+    """Someone turns all hooks off while the window is open, and with them the safety catch. In the
+    middle of a turn nobody reports the end of that turn any more."""
     with window(label) as w:
         w.ready()
         page.state()
         w.ask("Reply with just the word OK")
         settings = w.folder / ".claude/settings.json"
         settings.parent.mkdir()
+        if busy:
+            w.type("Run this Bash command: sleep 8   Then reply with just the word OVER")
+            until(lambda: "sleep 8" in w.log.read_text(), 20)
         settings.write_text('{"disableAllHooks": true}')
-        time.sleep(3)
+        time.sleep(15 if busy else 3)
         name = w.card()["name"]
         page.post(f"@{name} please make a file ./one.txt with the word ONE in it")
         until(lambda: w.file("one.txt"), 30)
-        page.post(f"@{name} please make a file ./two.txt with the word TWO in it")
-        time.sleep(15)
-        check("without hooks no second post comes in", w.file("two.txt") is None)
+        say(f"note  the first one still came in: {w.file('one.txt') is not None}")
+        if until(w.dialog, 8):  # an answer with `perch post`: the yes for that comes from a hook
+            w.answer(ESC)
+            time.sleep(3)
+        second = page.post(f"@{name} please make a file ./two.txt with the word TWO in it")["id"]
+        time.sleep(5)
+
+        def waits() -> list[str]:
+            return next(post["waiting"] for post in page.state()["posts"] if post["id"] == second)
+
+        check("without hooks no second post comes in", waits())
         settings.unlink()
         time.sleep(3)
         w.ask("Reply with just the word BACK")
-        check("with hooks it does", until(lambda: w.file("two.txt"), 40), w.said())
+        check("with hooks it does", on_page(lambda: not waits(), 10), w.said())
 
 
 def compact(label: str) -> None:
@@ -605,7 +617,8 @@ SCENES = {
     "helpers": helpers,
     "plan": plan,
     "late": late,
-    "hooks-off": hooks_off,
+    "hooks-off": lambda label: hooks_off(label, busy=False),
+    "hooks-off-busy": lambda label: hooks_off(label, busy=True),
     "compact": compact,
     "job": job,
 }

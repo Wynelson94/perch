@@ -258,6 +258,49 @@ def test_no_posts_for_a_window_whose_hooks_do_not_answer(feed):
     assert listen(feed)["lines"] == [f"Sam, on the Perch page: @{name} and this"]
 
 
+def test_a_post_in_a_turn_is_the_last_one_until_the_window_is_heard_from(feed, clock):
+    """Hooks can be turned off in the middle of a turn. Then nobody reports its end, and every post
+    would come in without the safety catch. With hooks, each post that comes in is reported."""
+    start(feed, title="docs")
+    feed.turn(ME, "session", None)
+    clock.tick(1200)  # it runs something long
+    feed.page_post("@docs one")
+    got = listen(feed)
+    assert got["lines"]
+    clock.tick(5)
+    feed.page_post("@docs two")
+    assert "lines" not in listen(feed, got=got["batch"])
+    clock.tick(600)  # and maybe still does
+    assert feed.state()["windows"][0]["posts"] == "always"
+    clock.tick(600)
+    assert feed.state()["windows"][0]["posts"] == "never"
+    assert "lines" not in listen(feed)
+    feed.turn(ME, "session", None)
+    assert listen(feed)["lines"] == ["Sam, on the Perch page: @docs two"]
+
+
+def test_a_clock_that_is_set_back_holds_up_no_posts(feed, clock):
+    start(feed, title="docs")
+    feed.turn(ME, "session", None)
+    clock.tick(60)
+    feed.page_post("@docs one")
+    got = listen(feed)
+    clock.tick(-3600)
+    feed.turn(ME, "session", None)
+    feed.page_post("@docs two")
+    assert listen(feed, got=got["batch"])["lines"]
+
+
+def test_a_post_that_never_arrived_does_not_hold_up_the_next(feed, clock):
+    start(feed, title="docs")
+    feed.turn(ME, "session", None)
+    clock.tick(60)
+    feed.page_post("@docs one")
+    assert listen(feed)["lines"]
+    clock.tick(5)
+    assert listen(feed, started=2.0)["lines"]  # its helper ended before it could print them
+
+
 def test_the_end_of_perch_is_no_change(feed):
     """Otherwise every open page asks for the state at the very moment its port becomes free."""
     start(feed, title="docs")

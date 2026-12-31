@@ -55,7 +55,7 @@ CREATE TABLE windows (
     title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL, was TEXT,
     named INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL, state_at REAL NOT NULL, heard_at REAL NOT NULL DEFAULT 0,
-    running INTEGER NOT NULL DEFAULT 0,
+    sent_at REAL NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0,
     told INTEGER NOT NULL DEFAULT 0, hooks INTEGER NOT NULL DEFAULT 0,
     private INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, closed_at REAL,
     job TEXT, step INTEGER, total INTEGER, done TEXT, next TEXT, card_at REAL NOT NULL DEFAULT 0
@@ -240,7 +240,7 @@ class Store:
             row = self._row(pid)
             if row is None:
                 return
-            self._set(row, hooks=1)
+            self._set(row, hooks=1, sent_at=0)
             if at >= row["heard_at"]:
                 self._set(row, heard_at=at, running=running)
                 if state != row["state"]:
@@ -424,11 +424,11 @@ class Store:
 
     def take(self, pid: int) -> list[str]:
         """Lines this window may get now. An idle one is only woken by a post that may wake it.
-        Without its hooks it gets nothing, because the safety catch is one of them: after a
-        wake-up one has to be heard from first."""
+        Without its hooks it gets nothing, because the safety catch is one of them: after each
+        delivery one has to be heard from first. Claude Code reports every post it takes in."""
         with self._change():
             row = self._row(pid)
-            if row is None or row["away"] or not row["hooks"]:
+            if row is None or row["away"] or not row["hooks"] or row["sent_at"]:
                 return []
             waiting = self._all(
                 "SELECT d.post, d.wakes, p.* FROM deliveries d JOIN posts p ON p.id = d.post"
@@ -455,6 +455,7 @@ class Store:
                     "UPDATE deliveries SET state = 'sent', batch = ? WHERE post = ? AND win = ?",
                     *(batch, w["post"], row["id"]),
                 )
+            self._set(row, sent_at=self.now())
             return taken
 
     def on_its_way(self, pid: int) -> int:
@@ -474,6 +475,8 @@ class Store:
         window, that didn't happen either."""
         with self._change():
             row, batch = self._row(pid), self.on_its_way(pid)
+            if row and batch:
+                self._set(row, sent_at=0)
             if row and batch and not row["hooks"]:
                 self._run("DELETE FROM wakes WHERE batch = ?", batch)
                 self._set(row, state="idle", hooks=1)
@@ -867,7 +870,9 @@ class Store:
     # what the page shows
 
     def _card(self, row: Row, waiting: bool, helped: bool) -> dict[str, Any]:
-        heard = row["hooks"] or self.now() - max(row["state_at"], row["heard_at"]) < A_MOMENT
+        last = max(row["state_at"], row["heard_at"], row["sent_at"])
+        patience = STALE_AFTER if row["hooks"] else A_MOMENT  # a turn can say nothing for long
+        heard = (row["hooks"] and not row["sent_at"]) or self.now() - last < patience
         card = {
             "id": row["id"],
             "name": row["name"],
