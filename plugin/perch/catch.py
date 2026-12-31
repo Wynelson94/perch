@@ -177,7 +177,10 @@ def reason(
         if said[:2] == ["execute", "read"] or (acts == {"run"} and _TRIES & {*said}):
             return None
         if alone and " ".join(said) in _PULLS_BY_CONNECTOR:
-            return None
+            repository = "/".join(str(given[key]) for key in ("owner", "repo") if given.get(key))
+            branch = str(given.get("branch") or "")
+            its_own = _Check("", scratch, [start or cwd, cwd]).its_repository(repository)
+            return None if its_own and not _GOES_LIVE.fullmatch(branch) else CONNECTOR
         return CONNECTOR if acts and said[0] not in _LOOKS else None
     if tool in ("Write", "Edit"):  # Claude Code asks about those in Perch's own folder only
         return ITSELF if _inside(_real(given["file_path"]), _real(str(home()))) else None
@@ -347,13 +350,14 @@ _JUST_A_PUSH = re.compile(
     r"-[uqv]+|-o|--|--(set-upstream|force-with-lease(=.*)?|force-if-includes|quiet|verbose"
     r"|(no-)?progress|porcelain|atomic|push-option(=.*)?)"
 )
-# A tag, or a branch that says that it goes live. The last one is a name that can't be read, or
-# several, which may be tags. One that is called a branch is taken for one.
+# A tag, or a name that can't be read, or several, which may be tags. One that is called a branch is
+# taken for one.
 _MORE_THAN_A_BRANCH = re.compile(
-    r"[+:].+|tag|(.*:)?refs/tags/.*|v?\d+\.\d+.*"
-    r"|(.*:)?(refs/heads/)?(deploy|gh-pages|live|prod|production|release)"
-    r"|.*(?!\$?\{?\w*(?i:branch))[$`{*?\[].*"
+    r"[+:].*|tag|(.*:)?(refs/)?tags/.*|v?\d+\.\d+.*|.*(?!\$?\{?\w*(?i:branch))[$`{*?\[].*"
 )
+# A branch that says that it goes live.
+_GOES_LIVE = re.compile(r"(.*:)?(refs/)?(heads/)?(deploy|gh-pages|live|prod|production|release)")
+_ITS_TEXT = re.compile("-[a-zA-Z]*[mFu]|--(message|file|local-user)")  # of git tag
 _THIS_BRANCH = re.compile(
     r"\$\(git (branch --show-current|rev-parse --abbrev-ref HEAD|symbolic-ref (-q )?--short HEAD)\)"
 )
@@ -452,6 +456,8 @@ class _Check:
         self.own = [_project(p) or p for p in folders if not (above or _holds_everything(p))]
         places = (*TEMPORARY, os.environ.get("TMPDIR") or "")
         self.roots = {self.scratch, *map(_real, places)} - {""}
+        self.tags: list[str] = []  # that this command makes
+        self.branches: list[str] = []  # that it goes to
         self.names: dict[str, str] = {}  # what they surely stand for right now
         self.values: dict[str, list[str]] = {}  # and everything they are ever set to
         self.functions: set[str] = set()
@@ -812,8 +818,7 @@ class _Check:
         return PUBLISHES if (_OUT - {"push", "release"}) & {*path[:2]} else what
 
     def its_own_pull(self, args: list[str], cwd: str | None) -> bool:
-        """Whether this pull request belongs to the window's project. In the home folder a window
-        has to name the repository, so there every name is fine."""
+        """Whether this pull request belongs to the window's project."""
         named = re.findall(r"\bGH_REPO=[\"']?([^\s\"';|&]+)", self.text)
         for word, following in zip(args, [*args[1:], ""]):
             pull = _A_PULL.fullmatch(word)
@@ -822,9 +827,12 @@ class _Check:
         named = [repository for repository in named if repository]
         if not named:
             return self.may_push(cwd)
-        return all(any(_knows(own, repository) for own in self.own) for repository in named) or (
-            not self.own
-        )
+        return all(map(self.its_repository, named))
+
+    def its_repository(self, name: str) -> bool:
+        """One that the window's project knows. In the home folder a window has to name it, so there
+        every name is fine."""
+        return not self.own or any(_knows(own, name) for own in self.own)
 
     def ssh(self, args: list[str], command: Command) -> str | None:
         """On another computer only what just looks goes without a yes."""
@@ -880,6 +888,8 @@ class _Check:
             parts = [*parts[:i], "x" if unknown else "" if everything else part]
             break
         folder, name = os.path.split(os.path.join(cwd or "", "/".join(parts) or "."))
+        if re.search(r"\bln\b", self.text) and not os.path.isdir(folder):
+            return False  # that may be a link which this command makes
         full = os.path.normpath(os.path.join(_real(folder), name))  # of a link only the link goes
         if ".git" in full.split(os.sep):
             return full.endswith(".lock")
@@ -1031,6 +1041,11 @@ class _Check:
         force = "f" in letters or "--force" in options
         dry = "n" in letters or "--dry-run" in options
         order = plain[:1]
+        if verb == "tag":
+            pairs = zip(args, args[1:])
+            self.tags += _plain([w for before, w in pairs if not _ITS_TEXT.fullmatch(before)])[:1]
+        if verb in ("checkout", "switch"):
+            self.branches += order
         if verb == "push" or (verb in ("lfs", "subtree") and order == ["push"]):
             fine = self.alone and verb == "push" and self.may_push(cwd)
             fine = fine and not any(map(_WHERE_TO.match, settings))
@@ -1093,17 +1108,19 @@ class _Check:
         args = [word for before, word in pairs if before not in ("-o", "--push-option")]
         server, *names = _plain(args) or [""]
         project = _project(_real(cwd or ""))
+        this_one = not names or {"HEAD", "@"} & {*names}
+        on = [*self.branches, _on_branch(project)] if this_one else []
         return (
             all(_JUST_A_PUSH.fullmatch(word) for word in args if word[:1] == "-")
             and not _NOT_A_PLAIN_SERVER.fullmatch(server)
             and not any(map(_MORE_THAN_A_BRANCH.fullmatch, names))
+            and not any(map(_GOES_LIVE.fullmatch, [*names, *on]))
             and not any(self.is_a_tag(name.split(":")[0], project) for name in names)
         )
 
     def is_a_tag(self, name: str, project: str) -> bool:
         """It has one with this name, or gets it in the same command."""
-        new = rf"\bgit\b[^;|&\n\"']*\btag\b[^;|&\n]*(?<![\w./-]){re.escape(name)}(?![\w./-])"
-        return bool(re.search(new, self.text)) or _has_tag(project, name)
+        return name in self.tags or _has_tag(project, name)
 
 
 class _Walk:
@@ -1203,13 +1220,15 @@ def _hold_git(folders: list[str]) -> bool:
     return bool(folders)
 
 
-def _git_folder(project: str) -> str:
-    """Where git keeps what it knows about this project. A worktree shares that of another one."""
+def _git_folder(project: str, shared: bool = True) -> str:
+    """Where git keeps what it knows about this project. A worktree shares that of another one, but
+    has a branch of its own."""
     place = os.path.join(project, ".git")
     with suppress(OSError, ValueError):
         if os.path.isfile(place):
             place = os.path.join(project, _read(place).partition("gitdir:")[2].strip())
-            place = os.path.join(place, _read(os.path.join(place, "commondir")).strip())
+            if shared:
+                place = os.path.join(place, _read(os.path.join(place, "commondir")).strip())
     return _real(place)
 
 
@@ -1217,6 +1236,13 @@ def _git_says(project: str, file: str) -> str:
     """What stands in one of git's own files, or nothing."""
     with suppress(OSError, ValueError):
         return _read(os.path.join(_git_folder(project), file))
+    return ""
+
+
+def _on_branch(project: str) -> str:
+    with suppress(OSError, ValueError):
+        head = _read(os.path.join(_git_folder(project, shared=False), "HEAD"))
+        return head.partition("refs/heads/")[2].strip()
     return ""
 
 
