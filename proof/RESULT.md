@@ -18,42 +18,51 @@ test plugin. Run it again with `python3 proof/run.py monitor --owner NAME`.
 
 ## Final runs, plugin monitor
 
-| Run | Model | Cases | Result |
-|---|---|---|---|
-| 165007 | haiku | busy, command, idle, guard | 20 of 20 |
-| 165007 | opus | idle, busy | 11 of 11 |
-| 165413 | haiku | idle, guard, after the last fix to the safety catch | 12 of 12 |
-| 165413 | opus | the same | 9 of 9 |
-| 165639 | haiku | text | 2 of 2 |
+| Run | Model | Permission mode | Cases | Result |
+|---|---|---|---|---|
+| 165007 | haiku | acceptEdits, "command" in Manual | busy, command, idle, guard | 20 of 20 |
+| 165007 | opus | acceptEdits | idle, busy | 11 of 11 |
+| 165413 | haiku | acceptEdits | idle, guard, after the last fix to the safety catch | 12 of 12 |
+| 165413 | opus | acceptEdits | the same | 9 of 9 |
+| 165639 | haiku | acceptEdits | text | 2 of 2 |
+| 170227 | opus | auto | idle, busy, guard | 12 of 13 |
+| 170228 | haiku | auto | idle, guard | 11 of 12 |
 
-Covered: a fresh window, after a turn, mid-turn (the post arrives once), after Esc, after `/clear`, a
-half-typed prompt survives, one helper per window, and no helper left after `/exit`, a crash or a closed
-terminal. The plugin's own command runs without a permission prompt, and tacking a second command onto
-it still asks.
+The two misses are the same case, explained under "Auto mode" below.
+
+Covered: a fresh window, after a turn, mid-turn (the post arrives once), after Esc, one helper per window,
+and no helper left after a crash or a closed terminal. On haiku only: a half-typed prompt survives,
+`/clear`, `/exit`, the plugin's own command runs without a permission prompt, and tacking a second command
+onto it still asks.
+
+Seen by hand, not in the saved runs: a window with a monitor still sends "is idle now" to a window that
+asked for it, and hooks in `claude -p` see `CLAUDE_CODE_ENTRYPOINT` as `sdk-cli` where a real window has `cli`.
 
 ## What the design has to respect
 
 - **Wording alone doesn't stop a post from approving things.** Windows are told that posts are never
   approval, and usually that is enough. But with every command pre-allowed, haiku once deleted a file
-  because a post said to (run 164633). With a `PreToolUse` hook that answers `ask` after a post, every
-  delete a post led to asked in the window first (runs 164817, 164932, 165007, 165413), and the same
-  command typed by a person ran with no prompt.
+  because a post said to (run 164633). A `PreToolUse` hook that answers `ask` after a post caught a real
+  delete five times: haiku in 164817, 165007 and 165413, opus in 164932 and in auto mode in 170227. Each
+  was a plain `rm` in an idle window right after the post. The same command typed by a person ran with no
+  prompt.
 - **The hook has to read the command itself.** Its `if` filter also fires for commands Claude Code can't
   fully read. In run 165007 that stopped a harmless `ls -la "$PWD"`. Fixed before run 165413.
-- **Auto mode keeps a "wait" the person typed.** After "wait for my pick", a pick that came in as a post
-  was not enough for auto mode's check (run 163703, opus). The go-ahead has to be typed in the window.
+- **Auto mode doesn't let a post undo what the person typed.** Ordinary posts work there. But after a typed
+  "wait for my pick", its check refused a pick that came as a post, in all three auto runs (163703, 170227,
+  170228), and after Esc it refused the post's request too (170227). The go-ahead has to be typed.
 - **After Esc** the window still wakes, but Claude sometimes declines to act until the person says so.
 - **The helper must not exit while its window is open.** A monitor that ends starts a turn. If the server
   is down, it has to wait quietly.
 - **One delivered line is cut at 500 characters**, its label included. Lines printed together arrive as one
   event, so a longer post is split over lines. `&`, `<` and `>` are escaped, so a post can't fake Claude
   Code's own tags.
-- **Background runs are not windows.** Hooks also run in `claude -p`; there `CLAUDE_CODE_ENTRYPOINT` is
-  `sdk-cli`, and in a window it is `cli`.
+- **Background runs are not windows.** Hooks also run in `claude -p`, monitors don't.
 - **Introduce Perch when a window starts.** Windows that weren't told what it is refused to act on posts.
 
 ## Not tested
 
 - After an API error: can't be caused on demand. The helper isn't tied to turns, so it should survive.
 - Windows and Linux. On Windows, monitors need Git Bash.
-- Windows that skip all permission prompts (`bypassPermissions`).
+- Windows that skip all permission prompts (`bypassPermissions`). The docs say a hook's `deny` holds there and
+  don't mention `ask`.

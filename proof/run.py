@@ -48,9 +48,16 @@ results = []
 forking = threading.Lock()
 
 
+def say(line):
+    """Print it, and keep it with the run's other records."""
+    print(line, flush=True)
+    with (RUNS / "results.txt").open("a") as f:
+        f.write(line + "\n")
+
+
 def check(case, ok, detail=""):
     results.append(bool(ok))
-    print(("PASS  " if ok else "FAIL  ") + case + (f"  [{detail}]" if detail else ""), flush=True)
+    say(("PASS  " if ok else "FAIL  ") + case + (f"  [{detail}]" if detail else ""))
 
 
 def until(test, seconds):
@@ -179,7 +186,7 @@ class Window:
         woke = until(lambda: self.count("UserPromptSubmit") > turns, 10)
         until(lambda: self.count("Stop") > stops or self.count("PermissionRequest") > prompts, 45)
         if self.count("PermissionRequest") > prompts:
-            print("note  the window stopped to ask permission; pressing Esc", flush=True)
+            say("note  the window stopped to ask permission; pressing Esc")
             os.write(self.fd, b"\x1b")
             time.sleep(2)
         until(self.listeners, 5)
@@ -293,7 +300,7 @@ def busy(w):
     left = len(w.listeners())
     woke = w.post("please make a file called esc.txt with the word LYCHEE in it instead")
     check("after Esc: still wakes", w.count("Interrupt") == 1 and woke, f"{left} listener after Esc")
-    print(f"note  after Esc: {'acted' if w.file('esc.txt') else 'did not act'}  [{w.said()}]", flush=True)
+    say(f"note  after Esc: {'acted' if w.file('esc.txt') else 'did not act'}  [{w.said()}]")
     pids = w.listeners()
     os.kill(w.pid, signal.SIGKILL)
     os.waitpid(w.pid, 0)
@@ -405,5 +412,5 @@ if __name__ == "__main__":
         t.start()
     for t in threads:
         t.join()
-    print(f"\n{RUN}: {sum(results)} passed, {len(results) - sum(results)} failed, {time.time() - started:.0f} s")
+    say(f"\n{RUN}, {ARGS.permissions} mode: {sum(results)} passed, {len(results) - sum(results)} failed, {time.time() - started:.0f} s")
     sys.exit(not all(results))
