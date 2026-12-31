@@ -30,6 +30,8 @@ If it asks where to install, pick **user**. Then open the page:
 
 New windows join by themselves, and each says its name when it starts. The ones you already have open join too. If one doesn't, or doesn't know `perch`, type `/reload-plugins` in it.
 
+Not sure which card is which window? Type `! perch status` in one, and it says its name. Or type anything there, and its card changes to "Working".
+
 ## On the page
 
 **Needs you.** A window that asks something, has a plan ready, waits for a permission or was stopped by auto mode goes to the top, with its folder and its job, so you can find it. You answer in that window, and the card goes away when it moves on.
@@ -89,7 +91,7 @@ You don't need any of these. Windows use them by themselves, without asking you 
 | `perch leave` and `perch join` | go off the feed, and come back |
 | `perch help` | list all of these |
 
-Two are for you: `! perch open` opens the page, and `! perch status` tells you if Perch is running.
+Two are for you: `! perch open` opens the page, and `! perch status` tells you if Perch is running, and which window you're in.
 
 If several windows work on the same project, type `/perch:team`. It helps you set up one window that leads and others that build, test or check. Perch was built that way: one window wrote it while another one tried to break it.
 
