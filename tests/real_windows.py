@@ -5,11 +5,11 @@ Claude Code should do.
 
 It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
 plugin from this repository and a second one that writes down every event. They have none of your
-settings, plugins or connectors, a data folder of their own, and leave no transcripts behind. One
-scene needs its transcript for a moment and takes it out of Claude's folder at its end. They do use
-your Claude plan. They work in FOLDER/trial. Claude Code asks once whether to trust FOLDER; this
-script never answers that itself. Mac and Linux only, and it needs `pip install pyte`, a terminal
-without a window.
+settings, plugins or connectors, a data folder of their own, and leave no transcripts behind: one
+scene needs its transcript, and it takes that out of Claude's folder at its end. They do use your
+Claude plan. They work in FOLDER/trial. Claude Code asks once whether to trust FOLDER; this script
+never answers that itself. Mac and Linux only, and it needs `pip install pyte`, a terminal without
+a window.
 """
 
 from __future__ import annotations
@@ -169,6 +169,8 @@ class Window:
         argv += ["--settings", json.dumps({"plansDirectory": "./plans"})]
         argv += ["--setting-sources", "project", "--strict-mcp-config", "--model", ARGS.model]
         argv += ["--permission-mode", mode, "--tools", tools, *more]
+        if mode == "acceptEdits":  # or a harmless `cat x; echo $?` waits for a yes from nobody
+            argv += ["--allowedTools", "Bash"]
         env = clean(
             TERM="xterm-256color",
             PERCH_TRIAL=str(RUN / label),
@@ -313,6 +315,14 @@ class Window:
                 os.kill(self.pid, signal.SIGKILL)
                 os.waitpid(self.pid, 0)
         self.open = False
+
+    def tidy(self) -> None:
+        """What Claude Code kept goes with the run's other records: notes about subagents, and in
+        one scene the talk itself."""
+        for start in self.events("SessionStart")[:1]:
+            kept = Path(start["transcript_path"]).parent
+            if kept.name.endswith(f"-trial-{self.label}") and kept.is_dir():  # only this window's
+                shutil.move(kept, RUN / f"{self.label}.claude")
 
 
 # the scenes
@@ -595,17 +605,18 @@ def compact(label: str) -> None:
 
 def resume(label: str) -> None:
     """The person closes a window and goes on with the talk later."""
-    talk: dict = {}
+    first = None
     try:
         with window(label, saved=True) as w:
+            first = w
             w.ready()
-            talk = w.events("SessionStart")[0]
+            talk = w.events("SessionStart")[0]["session_id"]
             w.ask("Run this command, just as it is: perch name 'fig tree' 🌳")
             w.ask("Run this command, just as it is: perch card --job 'Plant a fig tree'")
             page.post("The figs go in ./basket.txt")
             w.type("/exit")
             check("a closed window is off the page", on_page(lambda: not w.card(), 10))
-        with window(label, "--resume", talk["session_id"], saved=True) as w:
+        with window(label, "--resume", talk, saved=True) as w:
             w.ready()
             card = on_page(w.card)
             check(
@@ -618,9 +629,8 @@ def resume(label: str) -> None:
             check("and an @ wakes it", w.post("please make a file ./a.txt with the word FIG in it"))
             check("and it does what it says", "FIG" in (w.file("a.txt") or ""), w.said())
     finally:
-        kept = Path(talk.get("transcript_path", "")).parent
-        if kept.name.endswith(f"-trial-{label}") and kept.is_dir():  # nothing but this window's
-            shutil.move(kept, RUN / "talk")
+        if first:
+            first.tidy()
 
 
 def job(label: str) -> None:
@@ -661,12 +671,14 @@ SCENES = {
 
 
 @contextlib.contextmanager
-def window(label: str, *more: str, **options: str):
-    it = Window(label, *more, **options)
+def window(label: str, *more: str, saved: bool = False, **options: str):
+    it = Window(label, *more, saved=saved, **options)
     try:
         yield it
     finally:
         it.finish()
+        if not saved:
+            it.tidy()
 
 
 def prepare() -> None:
