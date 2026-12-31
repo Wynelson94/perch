@@ -95,7 +95,7 @@ class Feed:
         self.store.retitle(pid, title)
         self.store.set_state(pid, "working", at)
         # typing there is the answer to a question without a box, too
-        self.store.clear_asks(pid, (*FROM_HOOKS, "ask") if typed else FROM_HOOKS, at)
+        self.store.clear_asks(pid, WINDOW_KINDS if typed else FROM_HOOKS, at)
         reply: Reply = {}
         if not window["told"]:
             reply["rules"] = self._rules(self.store.window(pid) or window)
@@ -126,7 +126,8 @@ class Feed:
         agent: str = "",
         late: bool = False,
     ) -> Reply:
-        self._went_on(pid, at, agent)
+        if not late:  # that one can be about a subagent, and doesn't say so
+            self._went_on(pid, at, agent)
         self.store.ask(pid, kind, text, at, agent, late)
         self._touch()
         return {}
@@ -145,15 +146,16 @@ class Feed:
         pid: int,
         at: float | None = None,
         running: int = 0,
+        alone: bool = False,
         error: str = "",
         interrupted: bool = False,
     ) -> Reply:
-        """A turn ended. Its subagents can go on in the background, and wait for an answer there.
-        Who interrupts the window has seen all of its questions."""
-        agent = ALL_AGENTS if interrupted else ""
-        self._went_on(pid, at, agent)
+        """A turn ended. Its subagents can go on in the background, and wait for an answer there,
+        unless it is `alone`. Who interrupts the window has seen all of its questions."""
+        self._went_on(pid, at, ALL_AGENTS if interrupted else "")
         self.store.set_state(pid, "idle", at, running)
-        self.store.clear_asks(pid, PROMPTS, at, agent)
+        agent = ALL_AGENTS if interrupted or alone else ""
+        self.store.clear_asks(pid, PROMPTS if error else FROM_HOOKS, at, agent)
         if error:
             self.store.ask(pid, "stopped", f"Stopped: {error}", at)
         self._touch()

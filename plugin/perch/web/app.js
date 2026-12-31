@@ -6,8 +6,12 @@ const ANSWER = { // what to do about a card from a window
   box: 'Answer in its window',
   plan: 'Answer in its window',
   ask: 'Answer in its window',
-  permission: 'Answer in its window. Goes away once the command is done.',
-  stopped: 'Type in its window to go on',
+  permission: 'Answer in its window. Goes away once Claude goes on.',
+  stopped: 'Look in its window',
+};
+const POSTS = { // when posts don't reach a window by themselves
+  typing: 'Gets posts only when you type there.',
+  never: 'Gets no posts until Perch hears from it.',
 };
 const REACTIONS = ['👍', '🎉', '😂', '👏', '❤️', '👀', '🙏', '🔥'];
 const POST_MAX = 500;
@@ -369,7 +373,7 @@ function windowCard(win) {
           job && el('span', { dir: 'auto' }, job),
           total && typeof step === 'number' && bar(emoji, step, total, win.state === 'working'),
           where.length && el('span', { className: 'small dim', dir: 'auto' }, where.join(' ')),
-          !win.helped && el('span', { className: 'small dim' }, 'Gets posts only when you type there.'),
+          POSTS[win.posts] && el('span', { className: 'small dim' }, POSTS[win.posts]),
         ),
       ),
       el(
@@ -586,7 +590,7 @@ function withNames(text) {
 
 function notes({ waiting, held, missed }) {
   return [
-    waiting.length && `Not seen yet: ${waiting.join(', ')}. It arrives with their next turn.`,
+    waiting.length && `Not seen yet: ${waiting.join(', ')}. It waits for their next turn.`,
     held.length && `On hold for ${held.join(', ')}.`,
     missed.length && `${missed.join(', ')} closed or left before it arrived.`,
   ].filter((note) => note);

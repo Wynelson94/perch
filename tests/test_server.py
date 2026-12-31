@@ -372,6 +372,7 @@ def test_requests_of_the_first_version_are_always_understood(running):
         ("moved", {"pid": ME, "at": 3.0, "agent": "a1"}),
         ("rest", {"pid": ME, "at": 4.0, "running": 1, "error": "Overloaded"}),
         ("rest", {"pid": ME, "interrupted": True}),
+        ("rest", {"pid": ME, "alone": True}),
         ("listen", {**who, "started": 1.0}),
         ("listen", {**who, "started": 1.0, "got": 1}),
         ("post", {"pid": ME, "text": "done"}),

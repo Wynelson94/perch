@@ -113,7 +113,7 @@ def test_a_command_in_a_window_without_posts_costs_nothing(perch, tmp_path, shel
 
 
 def test_a_claude_that_a_program_runs_is_left_alone(perch, tmp_path):
-    marks("posts", "catch", "asking")
+    marks("posts", "catch", "tell")
     for mode in ("catch", "moved", "hook", "listen"):
         for kind in ("sdk-cli", "sdk-py"):
             said = perch(mode, given=RM, path=tmp_path, CLAUDE_CODE_ENTRYPOINT=kind)
@@ -127,7 +127,7 @@ def test_without_the_number_of_a_window_there_is_nothing_to_report(perch, tmp_pa
 
 @pytest.mark.parametrize(
     "kinds, starts",
-    [(["turn"], False), (["turn", "asking"], True), (["turn", "asking.a1"], True), ([], True)],
+    [(["turn"], False), (["turn", "tell"], True), (["turn", "tell.a1"], True), ([], True)],
 )
 def test_a_step_starts_perch_only_when_it_has_to_know(perch, programs, tmp_path, kinds, starts):
     """When a card is open, or when Claude goes on after its turn was reported as over."""
@@ -319,7 +319,7 @@ def test_without_a_server_no_hook_is_heard_of(perch, python):
         began = time.monotonic()
         assert perch("hook", given=event) == NOTHING, name
         assert time.monotonic() - began < 2
-    marks("asking")
+    marks("tell")
     assert perch("moved", given={"hook_event_name": "PostToolBatch"}) == NOTHING
     assert (home.home() / "hooks.log").read_text() == ""
 

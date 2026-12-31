@@ -226,21 +226,25 @@ class Store:
         self._update(pid, told=1)
 
     def set_state(self, pid: int, state: str, at: float | None = None, running: int = 0) -> None:
-        """What a hook reports. Reports can arrive out of order, so an older one is ignored.
-        `running` counts what goes on in the background while the window rests."""
+        """What a hook reports. Reports can arrive out of order, so an older one says nothing but
+        that the hooks work. `running` counts what goes on in the background of a resting window."""
         if state not in ("working", "idle"):
             raise ValueError("unknown state")
         at = self._when(at)
         with self._change():
             row = self._row(pid)
-            if row and at >= row["heard_at"]:
-                self._set(row, heard_at=at, hooks=1, running=running)
+            if row is None:
+                return
+            self._set(row, hooks=1)
+            if at >= row["heard_at"]:
+                self._set(row, heard_at=at, running=running)
                 if state != row["state"]:
                     self._set(row, state=state, state_at=at)
 
     def went_on(self, pid: int, at: float | None = None) -> None:
         """Claude finished a step there, so it is working, even if its turn was reported as over:
-        another plugin's hook can send it back to work when it wants to stop."""
+        another plugin's hook can send it back to work when it wants to stop. And the end of one
+        turn can be reported after the prompt that starts the next."""
         with self._change():
             row = self._row(pid)
             if row and self._when(at) - row["state_at"] > A_BREATH:
@@ -476,7 +480,8 @@ class Store:
     ) -> None:
         """`late` is Claude Code's own notice, seconds after the prompt. It says less than the
         report of the prompt itself, so it counts only when there is no card."""
-        _known(kind)
+        if kind not in WINDOW_KINDS:
+            raise ValueError("unknown kind")
         secret = find_secret(text)
         if secret and kind == "ask":
             _no_secrets(text)
@@ -496,8 +501,9 @@ class Store:
                 " AND (agent IN (?, ?) OR ?)",
                 *(row["id"], kind, at - late, agent, ALL_AGENTS, late),
             )
-            if overtaken:  # by its own answer
-                return
+            known = "SELECT 1 FROM asks WHERE win = ? AND kind = ? AND agent = ? AND at >= ?"
+            if overtaken or (kind != "ask" and self._one(known, row["id"], kind, agent, at)):
+                return  # its answer or a later question was faster, or it came twice
             self._clear("win = ? AND kind = ? AND agent = ?", row["id"], kind, agent)
             self._run(
                 "INSERT INTO asks (win, kind, text, at, agent) VALUES (?, ?, ?, ?, ?)",
@@ -511,7 +517,7 @@ class Store:
         at: float | None = None,
         agent: str = "",
     ) -> None:
-        at, kinds = self._when(at), [_known(kind) for kind in kinds]
+        at = self._when(at)
         with self._change():
             row = self._row(pid)
             if row is None:
@@ -530,11 +536,6 @@ class Store:
     def clear_ask(self, ask_id: int) -> None:
         with self._change():
             if not self._let_continue(ask_id):
-                self._run(
-                    "INSERT OR REPLACE INTO clears"
-                    " SELECT win, kind, agent, ? FROM asks WHERE id = ?",
-                    *(self.now(), ask_id),
-                )
                 self._clear("id = ?", ask_id)
 
     def allow_pair(self, ask_id: int) -> None:
@@ -697,7 +698,7 @@ class Store:
             self._clear("id = ?", ask["id"])
         self._clear("win = ?", row["id"])
         self._miss(row)
-        self._set(row, closed_at=self.now(), state="idle")
+        self._set(row, closed_at=self.now(), state="idle", running=0)
 
     def _miss(self, row: Row, state: str = "missed") -> None:
         """Missed posts come back when the window does. Dropped ones don't."""
@@ -837,12 +838,12 @@ class Store:
             "name": row["name"],
             "emoji": row["emoji"],
             "state": "waiting" if waiting else row["state"],
-            "helped": bool(helped and heard),
+            "posts": "never" if not heard else "always" if helped else "typing",
         }
         if row["private"]:
             return {**card, "private": True}
         quiet = self.now() - max(row["card_at"], row["state_at"])
-        stale = row["state"] == "working" and quiet >= STALE_AFTER
+        stale = card["state"] == "working" and quiet >= STALE_AFTER
         fields = ("folder", "job", "step", "total", "done", "next", "running")
         return {
             **card,
@@ -901,12 +902,6 @@ def _no_secrets(text: str) -> None:
     kind = find_secret(text)
     if kind:
         raise Refused(f"That looks like it contains {kind}. Nothing was posted or kept.")
-
-
-def _known(kind: str) -> str:
-    if kind not in WINDOW_KINDS:
-        raise ValueError("unknown kind")
-    return kind
 
 
 def _plain(text: str) -> str:

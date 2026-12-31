@@ -29,8 +29,8 @@ case $1 in
       *) [ -e "$run.catch" ] || exit 0 ;;
     esac
     ;;
-  moved) # is a card open, or a turn running that nobody reported?
-    set -- moved "$run.asking"*
+  moved) # does the feed have to hear of this step, or is this a turn that nobody reported?
+    set -- moved "$run.tell"*
     [ -e "$2" ] || [ ! -e "$run.turn" ] || exit 0
     set -- moved
     ;;

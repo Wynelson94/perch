@@ -105,6 +105,31 @@ def test_posts_that_came_with_an_interrupted_prompt_come_again(feed, clock):
     assert feed.turn(ME, "session", None)["lines"] == lines
 
 
+def test_a_notice_does_not_say_that_the_prompt_arrived(feed, clock):
+    """It can be about a subagent, while Esc has put the prompt back into the box."""
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    lines = feed.turn(ME, "session", None)["lines"]
+    clock.tick(1)
+    feed.asks(ME, "permission", "Claude needs your permission", late=True)
+    assert feed.turn(ME, "session", None)["lines"] == lines
+
+
+@pytest.mark.parametrize("report", ["asks", "moved", "rest", "alone"])
+def test_posts_that_came_with_a_prompt_do_not_come_again_once_claude_went_on(feed, clock, report):
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    assert feed.turn(ME, "session", None)["lines"]
+    clock.tick(1)
+    if report == "asks":
+        feed.asks(ME, "box", "Which?")
+    elif report == "moved":
+        feed.moved(ME)
+    else:
+        feed.rest(ME, alone=report == "alone")
+    assert "lines" not in feed.turn(ME, "session", None)
+
+
 def test_a_post_counts_only_once_the_helper_has_printed_it(feed):
     start(feed, title="docs")
     feed.page_post("@docs one")

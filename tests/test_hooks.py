@@ -249,6 +249,16 @@ def test_posts_come_with_the_prompt_in_a_window_without_a_helper(feed):
     assert on() and on("posts")  # although the turn was typed
 
 
+def test_posts_that_came_with_a_prompt_have_arrived_after_one_step(feed):
+    """Or each message that someone types while Claude works would bring them again."""
+    begin()
+    feed.page_post("@docs one")
+    assert "one" in said(prompt("hello"), "UserPromptSubmit")
+    hooks.answer(event("PostToolBatch", tool_calls=[]))
+    assert prompt("and also this") is None
+    assert not on("tell")  # the other steps cost nothing
+
+
 def test_what_comes_with_a_prompt_is_never_too_long(feed, monkeypatch):
     """Claude Code puts more than 10,000 characters into a file, and Claude may not read that."""
     feed.store.owner = "W" * 40
@@ -334,9 +344,9 @@ def test_a_question_box_shows_until_it_is_answered(helped):
     prompt("hello")
     box = {"tool_name": "AskUserQuestion", "tool_input": WHICH, "tool_use_id": "toolu_1"}
     assert hooks.answer(event("PreToolUse", **box)) is None
-    assert cards(helped) == [("box", "Which framework?")] and on("asking")
-    assert hooks.answer(event("PostToolUse", **box, tool_response={})) is None
-    assert cards(helped) == [] and not on("asking")
+    assert cards(helped) == [("box", "Which framework?")] and on("tell")
+    assert hooks.answer(event("PostToolBatch", tool_calls=[box])) is None
+    assert cards(helped) == [] and not on("tell")
 
 
 def test_a_box_with_more_questions_shows_them_all(helped):
@@ -371,7 +381,7 @@ def test_a_question_that_was_declined_goes_with_the_next_step(helped):
 )
 def test_a_permission_prompt_says_what_it_is_about(helped, tool, given, text):
     assert hooks.answer(event("PermissionRequest", tool_name=tool, tool_input=given)) is None
-    assert cards(helped) == [("permission", text)] and on("asking")
+    assert cards(helped) == [("permission", text)] and on("tell")
 
 
 @pytest.mark.parametrize(
@@ -392,7 +402,7 @@ def test_a_plan_waits_for_a_yes(helped, plan, text):
 def test_a_question_box_does_not_show_twice(helped, monkeypatch):
     """Claude Code also asks for permission to use it."""
     hooks.answer(event("PermissionRequest", tool_name="AskUserQuestion", tool_input=WHICH))
-    assert cards(helped) == [] and not on("asking")
+    assert cards(helped) == [] and not on("tell")
 
 
 def test_where_nobody_is_ever_asked_there_is_no_card(helped):
@@ -432,9 +442,9 @@ def test_a_subagents_question_goes_when_that_subagent_goes_on(helped):
 def test_the_mark_of_a_subagent_is_a_safe_file_name(helped):
     asked = event("PermissionRequest", tool_name="Bash", tool_input=BASH, agent_id="../a:b*c")
     hooks.answer(asked)
-    assert [file.name for file in run_file(ME, "x").parent.glob("*asking*")] == [f"{ME}.asking.abc"]
+    assert [file.name for file in run_file(ME, "x").parent.glob("*tell*")] == [f"{ME}.tell.abc"]
     hooks.answer(event("PostToolBatch", tool_calls=[], agent_id="../a:b*c"))
-    assert cards(helped) == [] and not list(run_file(ME, "x").parent.glob("*asking*"))
+    assert cards(helped) == [] and not list(run_file(ME, "x").parent.glob("*tell*"))
 
 
 # Claude Code's own notices
@@ -460,7 +470,7 @@ def test_a_notice_does_not_replace_the_better_text(helped):
 
 def test_a_step_with_nothing_open_costs_no_call(nobody):
     run_file(ME, "turn").touch()
-    for name in ("PostToolBatch", "PostToolUse", "SubagentStop"):
+    for name in ("PostToolBatch", "SubagentStop"):
         assert hooks.answer(event(name)) is None
         assert hooks.answer(event(name, **SUB)) is None
     run_file(ME, "turn").unlink()  # nothing says that a turn is running
@@ -486,19 +496,43 @@ def test_when_perch_does_not_answer_the_next_step_tries_again(helped, monkeypatc
 # the end of a turn
 
 
+AGENT = {"id": "t2", "type": "subagent", "status": "running", "agent_type": "Explore"}
+
+
 def test_the_end_of_a_turn(helped):
     run_file(ME, "posts").touch()
     prompt("hello")
     helped.ask(ME, "Papaya or mango?")
     hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH))
     hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **SUB))
-    assert stop() is None
+    assert stop(background_tasks=[AGENT]) is None
     assert window(helped)["state"] == "waiting"
     assert cards(helped) == [  # a subagent in the background can still wait for an answer
         ("ask", "Papaya or mango?"),
         ("permission", "Wants to run: rm -rf node_modules"),
     ]
-    assert on() and not on("turn") and not on("asking") and on("asking.a1b2c3")
+    assert on() and not on("turn") and not on("tell") and on("tell.a1b2c3")
+
+
+@pytest.mark.parametrize(
+    "tasks, left",
+    [
+        ([], 0),
+        ([{"type": "shell", "command": "npm run dev"}, {"type": "monitor"}], 0),
+        ([{"type": "MCP task"}, {"type": "cloud session"}], 0),
+        ([{"type": "shell"}, AGENT], 1),
+        ([{"type": "workflow", "name": "review"}], 1),
+        ([{"type": "teammate"}], 1),
+        ([{"type": "something new"}], 1),
+        (None, 1),  # nobody knows
+    ],
+)
+def test_a_question_of_a_subagent_that_is_gone(helped, tasks, left):
+    """Ctrl+X Ctrl+K stops them all, also one that waits for an answer."""
+    prompt("hello")
+    hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **SUB))
+    stop(background_tasks=tasks)
+    assert len(cards(helped)) == left and on("tell.a1b2c3") == bool(left)
 
 
 def test_what_still_runs_when_a_turn_ends(helped):
@@ -554,7 +588,18 @@ def test_who_interrupts_has_seen_the_questions(helped):
     hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **SUB))
     hooks.answer(event("Interrupt", source="user", reason="stop", via="terminal"))
     assert cards(helped) == [] and window(helped)["state"] == "idle"
-    assert on() and not on("turn") and not on("asking") and not on("asking.a1b2c3")
+    assert on() and not on("turn") and not on("tell") and not on("tell.a1b2c3")
+
+
+@pytest.mark.parametrize("source", ["session", "system"])
+def test_an_interrupt_from_elsewhere_leaves_the_question_of_a_subagent(helped, source):
+    """Another window or a hook did it, so nobody has looked here."""
+    prompt("hello")
+    hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH))
+    hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **SUB))
+    hooks.answer(event("Interrupt", source=source, reason="stop"))
+    assert len(cards(helped)) == 1 and on("tell.a1b2c3") and not on("tell")
+    assert not on("turn")
 
 
 def test_the_catch_goes_on_again_even_when_perch_does_not_answer(monkeypatch):
@@ -622,11 +667,11 @@ def test_without_a_window_there_is_nothing_to_do(nobody, monkeypatch):
 
 
 @pytest.mark.parametrize("asked, answered, left", [(100.0, 200.0, 0), (200.0, 100.0, 1)])
-@pytest.mark.parametrize("first", ["PreToolUse", "PostToolUse"])
+@pytest.mark.parametrize("first", ["PreToolUse", "PostToolBatch"])
 def test_a_report_carries_the_time_it_was_made(helped, monkeypatch, asked, answered, left, first):
     """Those that run in the background can arrive in another order."""
     box = {"tool_name": "AskUserQuestion", "tool_input": WHICH}
-    for name in sorted(("PreToolUse", "PostToolUse"), key=lambda name: name != first):
+    for name in sorted(("PreToolUse", "PostToolBatch"), key=lambda name: name != first):
         at = asked if name == "PreToolUse" else answered
         monkeypatch.setattr(hooks.time, "time", lambda at=at: at)
         hooks.answer(event(name, **box))

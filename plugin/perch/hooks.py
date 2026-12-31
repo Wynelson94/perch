@@ -27,6 +27,7 @@ _AUTOMATIC = re.compile(
 )
 _POST = re.compile(r", (on the Perch page(, to every window)?|another Claude window):")
 _HELPER = re.compile(r'[\\/]perch"? listen$')  # as in monitors.json
+_NO_AGENTS = ("shell", "monitor", "MCP task", "cloud session")  # they ask nothing in the window
 
 
 def answer(event: Event) -> Event | None:
@@ -89,31 +90,37 @@ def _prompt(event: Event, pid: int, at: float) -> Event | None:
     lines = got.get("lines") or []
     if lines:
         catch.post_entered(pid)
+        _mark(pid, "").touch()  # the next step shows that they arrived
     return _context("UserPromptSubmit", got.get("rules"), "\n".join(lines))
 
 
 def _stops(event: Event, pid: int, at: float) -> None:
     catch.turn_ends(pid)
-    crons = event.get("session_crons") or []
+    crons, tasks = event.get("session_crons") or [], event.get("background_tasks")
     _remember(pid, [str(cron.get("prompt") or "") for cron in crons])
-    _mark(pid, "").unlink(missing_ok=True)
-    tasks = [str(task.get("command")) for task in event.get("background_tasks") or []]
-    running = len(crons) + sum(not _HELPER.search(command) for command in tasks)
-    _tell("rest", pid, at=at, running=running)
+    others = [task for task in tasks or [] if not _HELPER.search(str(task.get("command")))]
+    alone = tasks is not None and all(task.get("type") in _NO_AGENTS for task in tasks)
+    _rests(pid, at, alone, running=len(crons) + len(others), alone=alone)
 
 
 def _fails(event: Event, pid: int, at: float) -> None:
     catch.turn_ends(pid)
-    _mark(pid, "").unlink(missing_ok=True)
     error = event.get("last_assistant_message") or event.get("error") or "unknown"
-    _tell("rest", pid, at=at, error=str(error)[:TEXT_MAX])
+    _rests(pid, at, error=str(error)[:TEXT_MAX])
 
 
 def _interrupted(event: Event, pid: int, at: float) -> None:
     catch.turn_ends(pid)
-    for mark in run_file(pid, "asking").parent.glob(f"{pid}.asking*"):
+    by_hand = event.get("source") == "user"  # or another window or a hook did it
+    _rests(pid, at, by_hand, interrupted=by_hand)
+
+
+def _rests(pid: int, at: float, everyone: bool = False, **more: Any) -> None:
+    """`everyone`: its subagents don't wait for an answer any more either."""
+    own = _mark(pid, "")
+    for mark in own.parent.glob(f"{own.name}*") if everyone else [own]:
         mark.unlink(missing_ok=True)
-    _tell("rest", pid, at=at, interrupted=True)
+    _tell("rest", pid, at=at, **more)
 
 
 def _ends(event: Event, pid: int, at: float) -> None:
@@ -154,8 +161,9 @@ def _scheduled(pid: int, prompt: str) -> bool:
 
 
 def _mark(pid: int, agent: str) -> Path:
-    """It says that a card is open, so that bin/perch starts nothing after each step without one."""
-    return run_file(pid, f"asking.{agent}" if agent else "asking")
+    """It says that the feed has to hear of the next step. After the others bin/perch starts
+    nothing."""
+    return run_file(pid, f"tell.{agent}" if agent else "tell")
 
 
 def _asks(pid: int, at: float, agent: str, kind: str, text: str, late: bool = False) -> None:
@@ -214,14 +222,14 @@ def _notice(event: Event, pid: int, at: float, agent: str) -> None:
 
 def _moves(event: Event, pid: int, at: float, agent: str) -> None:
     mark = _mark(pid, agent)
-    open_card = mark.exists()
-    if not open_card and (agent or run_file(pid, "turn").exists()):
+    asked = mark.exists()
+    if not asked and (agent or run_file(pid, "turn").exists()):
         return
     mark.unlink(missing_ok=True)  # first, or it could take away the mark of the next question
     try:
         _tell("moved", pid, at=at, agent=agent)
     except client.Down:
-        if open_card:
+        if asked:
             mark.touch()
         raise
 
@@ -238,7 +246,6 @@ _STEPS = {
     "PreToolUse": _before,
     "PermissionRequest": _permission,
     "Notification": _notice,
-    "PostToolUse": _moves,
     "PostToolBatch": _moves,
     "SubagentStop": _moves,
 }

@@ -658,7 +658,8 @@ def test_a_post_goes_to_everyone(run, visit):
 def test_a_post_shows_who_has_not_had_it_yet(run, visit):
     run.feed.page_post("tea?")
     page = visit()
-    page.until(shows("#posts > *", "Not seen yet: bakery, trail, totals, scout"))
+    waiting = "Not seen yet: bakery, trail, totals, scout. It waits for their next turn."
+    page.until(shows("#posts > *", waiting))
     for pid in (BAKERY, TRAIL, SCOUT):
         run.store.take(pid)
         run.store.arrived(pid)
@@ -685,10 +686,10 @@ def test_a_card_says_what_to_do_about_it(run, visit):
     page = visit()
     run.feed.asks(SCOUT, "permission", "Wants to run: make")
     page.until(shows("#asks", "Wants to run: make"))
-    assert "Goes away once the command is done" in page.texts("#asks > *")[-1]
+    assert "Goes away once Claude goes on" in page.texts("#asks > *")[-1]
     run.feed.rest(BAKERY, error="You've hit your usage limit")
     page.until(shows("#asks", "Stopped: You've hit your usage limit"))
-    assert "Type in its window to go on" in page.texts("#asks > *")[-1]
+    assert "Look in its window" in page.texts("#asks > *")[-1]
 
 
 def test_a_window_that_gets_posts_only_when_someone_types_says_so(run, visit):
@@ -698,6 +699,11 @@ def test_a_window_that_gets_posts_only_when_someone_types_says_so(run, visit):
     run.feed._born -= 60
     run.feed._touch()
     page.until(shows("#windows", hint))
+    assert [hint in card for card in page.texts("#windows > *")] == [False, False, False, True]
+    run.store._update(SCOUT, hooks=0, heard_at=0, state_at=0)
+    run.feed._touch()
+    page.until("!" + shows("#windows", hint))
+    hint = "Gets no posts until Perch hears from it"
     assert [hint in card for card in page.texts("#windows > *")] == [False, False, False, True]
 
 

@@ -23,9 +23,10 @@ def home() -> Path:
 
 def run_file(pid: int, kind: str) -> Path:
     """A small file about one window. `posts`: post text has entered it. `catch`: the safety catch
-    is on. `turn`: a turn is running. `asking`, or `asking.` and the name of a subagent: it waits
-    for an answer. `crons`: fingerprints of its scheduled prompts. After an update a window can
-    have parts of the old and the new version for a while, so these names keep their meaning."""
+    is on. `turn`: a turn is running. `tell`, or `tell.` and the name of a subagent: the feed has
+    to hear of its next step. `crons`: fingerprints of its scheduled prompts. After an update a
+    window can have parts of the old and the new version for a while, so these names keep their
+    meaning."""
     folder = home() / "run"
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder / f"{pid}.{kind}"

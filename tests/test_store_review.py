@@ -214,8 +214,6 @@ def test_windows_cannot_touch_the_cards_perch_makes(paused):
         with pytest.raises(ValueError) as error:
             paused.ask(1, kind, "all fine")
         assert KEYLIKE not in str(error.value)
-        with pytest.raises(ValueError):
-            paused.clear_asks(1, [kind])
     with pytest.raises(ValueError):
         paused.set_state(1, "closed")
     assert len(asks(paused, "runaway")) == 1

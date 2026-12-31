@@ -374,7 +374,7 @@ def test_no_server_is_nothing_to_write_down(report, monkeypatch):
 
 
 def test_moved_clears_a_card(feed, report):
-    run_file(ME, "asking").touch()
+    run_file(ME, "tell").touch()
     feed.asks(ME, "box", "Which?")
     time.sleep(0.01)
     assert report("moved", {"hook_event_name": "PostToolBatch"}) == (0, "", "")

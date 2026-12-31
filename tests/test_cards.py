@@ -98,6 +98,39 @@ def test_who_presses_esc_has_seen_every_question(feed, clock):
     assert cards(feed) == [("permission", "three")]
 
 
+def test_a_subagent_that_was_stopped_asks_nothing_any_more(feed, clock):
+    """Claude Code can stop them all without a report about each. The end of a turn says whether
+    any is left."""
+    feed.asks(ME, "permission", "two", agent=SUB)
+    clock.tick(1)
+    feed.rest(ME)  # nobody knows
+    assert cards(feed) == [("permission", "two")]
+    clock.tick(1)
+    feed.rest(ME, alone=True)
+    assert cards(feed) == []
+
+
+def test_a_slow_report_of_an_older_question_does_not_replace_the_newer_one(feed, clock):
+    times = [clock(), clock() + 1, clock() + 2]
+    clock.tick(3)
+    feed.asks(ME, "permission", "two", at=times[2])
+    card = feed.state()["asks"][0]["id"]
+    feed.asks(ME, "permission", "one", at=times[0])
+    feed.moved(ME, at=times[1])  # its answer
+    assert cards(feed) == [("permission", "two")]
+    feed.asks(ME, "permission", "two", at=times[2])  # the same report again
+    assert feed.state()["asks"][0]["id"] == card  # so there is no second alert
+    feed.asks(ME, "permission", "sub", at=times[0], agent=SUB)
+    feed.asks(ME, "box", "Which?", at=times[2])
+    assert len(cards(feed)) == 3
+
+
+def test_a_window_can_ask_again_at_the_same_moment(feed):
+    feed.ask(ME, "Merge it?")
+    feed.ask(ME, "Or wait?")
+    assert cards(feed) == [("ask", "Or wait?")]
+
+
 def test_an_answer_that_is_reported_late_does_not_undo_a_later_one(feed, clock):
     times = [clock(), clock() + 1, clock() + 2]
     clock.tick(3)
@@ -148,6 +181,15 @@ def test_a_window_that_hit_a_wall_says_so_until_it_goes_on(feed, clock):
     assert cards(feed) == [] and window(feed)["state"] == "working"
 
 
+def test_a_window_that_went_on_by_itself_is_not_stopped(feed, clock):
+    feed.rest(ME, error="You've hit your usage limit")
+    clock.tick(1)
+    feed.rest(ME, at=clock() - 2)  # from before
+    assert cards(feed) == [("stopped", "Stopped: You've hit your usage limit")]
+    feed.rest(ME)
+    assert cards(feed) == []
+
+
 def test_an_error_from_the_turn_before_is_no_news(feed, clock):
     before = clock()
     clock.tick(1)
@@ -169,6 +211,22 @@ def test_what_still_runs_shows_while_the_window_rests(feed, clock):
     clock.tick(1)
     feed.rest(ME)
     assert window(feed)["running"] == 0
+
+
+def test_nothing_runs_any_more_in_a_window_that_was_closed(feed, clock):
+    feed.rest(ME, running=2)
+    feed.end(ME)
+    clock.tick(60)
+    feed.start(ME, "session", "/work/docs", "docs", "resume")
+    assert window(feed)["running"] == 0
+
+
+def test_a_window_that_waits_for_an_answer_is_not_overdue(feed, clock):
+    turn(feed)
+    clock.tick(20 * 60)
+    assert window(feed)["stale_minutes"] == 20
+    feed.asks(ME, "box", "Which?")
+    assert window(feed)["state"] == "waiting" and window(feed)["stale_minutes"] is None
 
 
 # Claude Code's own notice comes about six seconds after a prompt, and says less
@@ -209,22 +267,41 @@ def test_a_notice_does_not_bring_back_a_prompt_that_was_just_answered(feed, cloc
 
 def test_the_page_knows_a_window_that_gets_posts_only_when_someone_types(feed):
     feed._born -= 60
-    assert window(feed)["helped"]  # it joined just now, so its helper may still be starting
+    assert window(feed)["posts"] == "always"  # its helper may still be starting
     feed._joined[ME] -= 60
-    assert not window(feed)["helped"]
+    assert window(feed)["posts"] == "typing"
     feed.listen(ME, "session", "/work", 1.0, wait=0)
-    assert window(feed)["helped"]
+    assert window(feed)["posts"] == "always"
 
 
-def test_a_window_whose_hooks_say_nothing_gets_no_posts_by_itself_either(feed, clock):
+@pytest.mark.parametrize("helper", [True, False])
+def test_a_window_whose_hooks_say_nothing_gets_no_posts(feed, clock, helper):
     feed.listen(ME, "session", "/work", 1.0, wait=0)
     feed.page_post("@docs wake up")
     assert feed.listen(ME, "session", "/work", 1.0, wait=0)["lines"]
-    assert window(feed)["helped"]  # the hook has a moment
+    assert window(feed)["posts"] == "always"  # the hook has a moment
     clock.tick(60)
-    assert not window(feed)["helped"]
+    if not helper:
+        feed._helpers.clear()
+        feed._born -= 60
+        feed._joined[ME] -= 60
+    assert window(feed)["posts"] == "never"
     turn(feed)
-    assert window(feed)["helped"]
+    assert window(feed)["posts"] == ("always" if helper else "typing")
+
+
+def test_any_report_shows_that_the_hooks_work(feed, clock):
+    """A post can wake a window just when someone types there. Then the report of what they typed
+    is older than the wake-up."""
+    typed = clock()
+    clock.tick(0.1)
+    feed.page_post("@docs hello")
+    assert feed.listen(ME, "session", "/work", 1.0, wait=0)["lines"]
+    turn(feed, typed=True, at=typed)
+    clock.tick(60)
+    assert window(feed)["posts"] == "always" and window(feed)["state"] == "working"
+    feed.page_post("@docs more")
+    assert feed.listen(ME, "session", "/work", 1.0, wait=0)["lines"]
 
 
 def test_only_a_window_with_its_hooks_can_read_the_feed(feed):

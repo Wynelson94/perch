@@ -52,6 +52,7 @@ addEventListener('activate', () => registration.unregister());
 
 Fields = dict[str, type]
 _WHO: Fields = {"pid": int, "session": str, "cwd": str}
+_WHEN: Fields = {"pid": int, "at?": float}
 
 # What each request must hold. "?" marks a field that may be missing.
 WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
@@ -59,12 +60,12 @@ WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "turn": (Feed.turn, {**_WHO, "title?": str, "at?": float, "typed?": bool}),
     "asks": (
         Feed.asks,
-        {"pid": int, "kind": str, "text": str, "at?": float, "agent?": str, "late?": bool},
+        {**_WHEN, "kind": str, "text": str, "agent?": str, "late?": bool},
     ),
-    "moved": (Feed.moved, {"pid": int, "at?": float, "agent?": str}),
+    "moved": (Feed.moved, {**_WHEN, "agent?": str}),
     "rest": (
         Feed.rest,
-        {"pid": int, "at?": float, "running?": int, "error?": str, "interrupted?": bool},
+        {**_WHEN, "running?": int, "alone?": bool, "error?": str, "interrupted?": bool},
     ),
     "end": (Feed.end, {"pid": int}),
     "listen": (Feed.listen, {**_WHO, "started": float, "got?": int}),
