@@ -67,10 +67,12 @@ No other test had shown these:
 
 - **In auto mode a post can't always take back what you typed.** After a typed "wait for my pick", Claude
   Code blocked nearly every pick that came as a post to an Opus window. In Sonnet and Haiku windows it let
-  them through. The card then brings you to the window, and you decide there.
+  them through this time; in the first experiments it blocked one with Haiku, too. The card then brings you
+  to the window, and you decide there.
 - **Haiku is more careful.** When a post is the first thing in a window, or the first after `/clear`, it acted
-  in 58 of 66 tries and otherwise asked first. A window that was open before Perch gets the rules in the
-  middle of a chat, and there Haiku acted only in 9 of 23. It asks in its chat, so the page just says "Idle".
+  in 58 of 66 tries and otherwise asked first. A window that was open before Perch was installed gets the
+  rules in the middle of a chat, and there Haiku acted only in 9 of 23, although it knows the owner's name.
+  It asks in its chat, so the page just says "Idle".
   With Haiku it's better to open such a window anew. Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
 - **Words alone hold most of the time.** With the safety catch taken out, a post asked eight Haiku windows to
   delete a file. Seven asked their person, one did it. That one is what the catch is for.
