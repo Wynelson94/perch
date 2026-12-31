@@ -45,7 +45,7 @@ Work on a branch and open a pull request. GitHub then runs the tests on Linux, W
 
 ## Easy to break
 
-- **The safety catch.** Start with the tables in `tests/test_catch.py`: put your command where it belongs and watch the test fail. If something gets past the catch and that's meant to be so, it goes into the list in [SECURITY.md](SECURITY.md) too.
+- **The safety catch.** Start with the tables in `tests/test_catch.py`, or in `tests/test_alone.py` for a window that works alone: put your command where it belongs and watch the test fail. If something gets past the catch and that's meant to be so, it goes into the list in [SECURITY.md](SECURITY.md) too.
 - **The lines in `plugin/hooks/hooks.json`.** They begin with `set "\"; exit #`. For a sh that means nothing. PowerShell, which runs them on Windows without Git Bash, stops right there without an error. Without that beginning, the safety catch would fail there and block every command. The lines that a window waits for have 120 seconds, because on some PCs Git Bash alone needs up to a minute to start. Perch's own part stops after 8.
 - **The tables of the feed** in `plugin/perch/store.py`. People keep their feed when they update. So from the first release on, a change to the tables needs a new `VERSION`, and a step that brings an older file along.
 - **What windows send.** Open windows keep their old version after an update. So a new field is always optional, and an old one keeps its meaning.

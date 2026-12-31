@@ -17,7 +17,7 @@ Everything is in `~/.perch`:
 | `feed.db` | Posts, reactions, cards and questions. For each window its name, title, state, session ID and process number, and the name of its folder, but not the whole path. For your home folder that's just "home folder", because its real name is your account's. |
 | `key`, `port`, `server.lock` | How your windows find Perch and prove who they are. |
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
-| `run/` | Small marks for open windows, such as "a post is in this window", fingerprints of scheduled prompts, and the number of a call that auto mode blocked. |
+| `run/` | Small marks for open windows, such as "a post is in this window" or "works alone", fingerprints of scheduled prompts, and the number of a call that auto mode blocked. |
 | `feed-damaged-….db` | Only there if Perch couldn't read its feed one day: the old one, put aside. A card on the page tells you about it. |
 
 A question card holds the question. For a permission prompt, and for something that auto mode blocked, that's the command or the file it's about. For a plan it's the title or the first line, and when a turn stops with an error it's the error. Once a question is gone, its text is erased, from the disk at the latest when Perch ends. What a window asks while it's private is kept without the text.
@@ -46,9 +46,31 @@ One of Perch's hooks lets a window run its everyday commands without a permissio
 
 **When it's on.** From the moment a post enters a window, by any route. It goes off for a turn that you start by typing in that window, and it's back for the next turn that anything else starts. `/clear` resets it, because the post is gone from the chat then. A window you resume or fork starts with it on.
 
-**What it does.** It asks for your yes in that window, even for commands you had allowed before. In a window that never asks (`bypassPermissions` or `dontAsk`), it says no, and you have to type the request there. If the check itself breaks, it asks.
+**What it does.** It asks for your yes in that window, even for commands you had allowed before. In a window that never asks (`bypassPermissions` or `dontAsk`), it says no, and you have to type the request there. If the check itself breaks, it asks. It also asks before anything that changes Perch's own marks in `~/.perch`, so no window can loosen the catch for itself.
 
 **What it looks for.** Commands that delete, throw away work in git, push, publish, deploy, send something out, change something online or in a database, turn the computer off, or start an agent that asks nobody. Connector tools whose names say send, delete, merge and the like. Deleting temporary or generated files doesn't ask, such as things in `/tmp`, `node_modules` or `dist`.
+
+### When a window works alone
+
+Each window's card has a switch called **Works alone**, for a job that should go on while you're away. Only you can turn it on, on the page. In that window these then go without your yes, even after a post:
+
+- a push that adds to a branch, on a server that the project already knows by name. With `--force-with-lease` it may also overwrite one.
+- opening and merging pull requests of its project
+- deleting files in its project, and throwing away work in it, like `git reset --hard`
+
+**Its project** is the git project that you opened the window in, with its worktrees. For a window in your home folder it's every git project in there, but not a program that was installed with git, like `~/.nvm`. Such a window may also merge a pull request in any repository that it names. A copy that a window makes among its temporary files is its own, too. In a folder without git, a window may only delete single files, and none if that's one of your main folders, like Documents.
+
+**Everything else still asks:** publishing, deploying, sending, `git push --force`, tags, branches called `production`, `prod`, `live`, `release`, `deploy` or `gh-pages`, a new address to push to, other projects, deleting a whole project or a folder with one in it, what git keeps to bring lost work back, and whatever Perch can't read.
+
+**What you say yes to with it:**
+
+- If a project goes live on a push or a merge, that happens too.
+- If other windows work on the same project, it can throw away what they haven't committed yet.
+- Moving files never asks. So a window can move something into its project and delete it there.
+- What your git settings add to a plain push goes along, such as tags with `push.followTags`.
+- When Perch can't tell which project a push is for, it goes: `git --git-dir=../site/.git push`
+
+It lasts through `/clear`. It ends when you turn it off, when the window closes or leaves the feed, and when it goes to another chat with `/resume` or `/branch`. What Claude Code itself asks you stays as it is.
 
 ### What gets past it
 

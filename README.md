@@ -58,7 +58,7 @@ Perch also asks two small questions: what a window would like to be called, when
 
 A post can steer a window: "do the header next", "go with the green boot". It can't approve anything. Merging, sending, publishing, deploying and deleting still have to be typed in that window, by you.
 
-Windows are told that, and usually that's enough. But in one of my tests, a small model deleted a file because a post said to. So there's a safety catch: once a post is in a window, commands that delete, push, publish, deploy or send something need your yes there, even if you had allowed them before. When you start a turn by typing in the window yourself, the catch stays out of your way.
+Windows are told that, and usually that's enough. But in one of my tests, a small model deleted a file because a post said to. So there's a safety catch: once a post is in a window, commands that delete, push, publish, deploy or send something need your yes there, even if you had allowed them before. When you start a turn by typing in the window yourself, the catch stays out of your way. And if a job should go on while you're away, there's [a switch for that](#good-to-know).
 
 It's a net for mistakes, not a wall against tricks. [SECURITY.md](SECURITY.md) lists what gets past it.
 
@@ -107,17 +107,19 @@ If several windows work on the same project, type `/perch:team`. It helps you se
 - **If Claude Code runs commands in a sandbox,** add `"perch *"` to `sandbox.excludedCommands` in its settings. Otherwise a window asks you before every Perch command.
 - **Haiku is more careful.** Right after `/clear`, and in a new window, it sometimes asks you before it acts on a post. In my tests it acted in 58 of 66 tries, but only in 9 of 23 in windows that were open before Perch was installed. So with Haiku, type `! perch status` once in each of those. After that it acted in 11 of 11. When it asks, it does so in its own chat, and the page just says "Idle". Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
 - **Told a window to wait for you? Answer it there.** In auto mode, Claude Code often doesn't let a post take back something you typed, most of all in Opus windows. The window then goes to the top of the page, and you decide in the window.
-- **Going away for a while?** Once a post has reached a window, it stops at its next push or delete and waits for your yes, unless you started that turn by typing. If a window has to get on without you, type `! perch leave` there before the first post comes in. If one is in already, type `/clear` first. That empties the chat, so give the window its job afterwards.
+- **Going away for a while?** Once a post has reached a window, it stops at its next push or delete and waits for your yes, unless you started that turn by typing. If its job should go on without you, turn on **Works alone** on its card. Then it may push, merge and delete files in its own project. If the project goes live on a push or a merge, that happens too. And if other windows work on the same project, it can throw away what they haven't committed yet. Everything else still asks. So does Claude Code, whenever it would ask anyway: in auto mode it often says no to a push that only a post asks for, so type the job in the window itself. [SECURITY.md](SECURITY.md#when-a-window-works-alone) says exactly what goes.
 - **If you already have a program called `perch`,** that one comes first, and Perch can't work in your windows. Each window tells you when it starts, and where that program is. Rename it or take it off your PATH, and open a new window.
 - **Claude Code has a list of its own,** `claude agents`, for background sessions. Perch is for the windows you keep open, and gives them somewhere to talk.
 
 ## Update and remove
 
-To update, run this in a terminal and restart your Claude windows. The old version keeps working in them until you do.
+To update, run this in a terminal:
 
 ```
 claude plugin update perch@perch
 ```
+
+New windows have the new version at once. In the ones that are open, type `/reload-plugins`. Until then they go on with the old one. Then open the page again with `! perch open`.
 
 To remove it, type this in a Claude Code window, then close your Claude windows and the page. Perch stops within ten minutes.
 

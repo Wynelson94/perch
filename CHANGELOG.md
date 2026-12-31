@@ -2,6 +2,23 @@
 
 What changed in Perch, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), loosely.
 
+## [0.1.2] - not released yet
+
+### Fixed
+
+- **"Works alone" lets no release slip through.** A tag asks however it's written, and so does a push from a branch called `production`, `live` or the like.
+- **Pull requests through a connector** go without a yes only in the window's own project.
+
+## [0.1.1] - not released yet
+
+### Added
+
+- **"Works alone",** a switch on each window's card, for a job that should go on while you're away. The window may then push, merge and delete files in its own project without asking you, even after a post. Everything else still asks.
+
+### Changed
+
+- **The safety catch sees more:** what `git rebase --exec` and `git bisect run` start, what a `trap` would push or publish, and edits in Perch's own folder.
+
 ## [0.1.0] - not released yet
 
 The first version.
