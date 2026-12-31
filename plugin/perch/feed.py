@@ -296,6 +296,7 @@ class Feed:
 
     def leave(self, pid: int) -> Reply:
         self.store.set_left(pid, True)
+        catch.set_alone(pid, False)  # nobody would see it, or could switch it off
         self._touch()
         said = "This window is off the feed. Posts still waiting for it are dropped."
         return {"text": f"{said} `perch join` brings it back."}

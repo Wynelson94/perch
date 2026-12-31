@@ -98,6 +98,17 @@ def test_only_a_window_on_the_page_can_work_alone(feed, gone):
     assert not catch.works_alone(ME)
 
 
+def test_a_window_that_leaves_the_page_does_not_go_on_working_alone(feed):
+    """Nobody would see it there, and nobody could switch it off."""
+    start(feed, title="docs")
+    feed.page_alone(feed.state()["windows"][0]["id"], True)
+    feed.leave(ME)
+    assert not catch.works_alone(ME)
+    told = feed.join(ME, "a", "/work/app")["text"]
+    (window,) = feed.state()["windows"]
+    assert window["alone"] is False and told == rules.text("Sam", "docs", window["emoji"])
+
+
 def test_what_the_rules_say_about_working_alone():
     """Only that part differs. The rest was measured in real windows, word for word."""
     usual, alone = (rules.text("Sam", "docs", "🐦", alone=on).split("\n") for on in (False, True))

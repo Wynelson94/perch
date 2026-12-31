@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from itertools import dropwhile
 from typing import Any
 
-from .home import remove, run_file
+from .home import home, remove, run_file
 from .shell import Command, Unreadable, commands
 
 # What the call does. The window reads: "..., and this deletes something."
@@ -131,8 +133,13 @@ _ACTS_OF_CONNECTORS = _ACTS | set(
 _ON_THE_SCREEN = set("browser drag page tab tabs window".split())  # browser_drop, close_tab
 # what `gh pr merge` and `git push` do, through a connector
 _PULLS_BY_CONNECTOR = ("create pull request", "merge pull request", "push files")
-# With these a window could switch the catch off, or "Works alone" on. Only the page may do that.
-_MARKS = re.compile(r"(\.perch|\bPERCH_HOME\}?)[\"']?[\\/]+run\b.*\.(alone|typed|posts)\b", re.S)
+# What a command says that touches the marks. With them a window could switch the catch off, or
+# "Works alone" on, and only the page may do that.
+_MARKS = [
+    re.compile(r"(?<!\w)\.perch\b|\bPERCH_HOME\b"),
+    re.compile(r"[\\/\"']run\b|\brun[\\/]|\bmv\s.*\.perch\b"),
+    re.compile(r"\.(alone|typed|posts)\b|\bmv\s.*\.perch\b"),
+]
 
 
 def reason(
@@ -142,7 +149,7 @@ def reason(
     if tool in ("Bash", "PowerShell", "Monitor"):
         text = given.get("command") or ""
         shell = "PowerShell" if tool == "PowerShell" else "Bash"
-        if _MARKS.search(text) and not _all_look(text, shell):
+        if all(part.search(text) for part in _MARKS) and not _all_look(text, shell):
             return ITSELF
         return _Check(text, scratch, cwd if alone else None).script(text, shell, cwd or None)
     if tool.startswith("mcp__"):
@@ -159,6 +166,8 @@ def reason(
         if alone and " ".join(said) in _PULLS_BY_CONNECTOR:
             return None
         return CONNECTOR if acts and said[0] not in _LOOKS else None
+    if tool in ("Write", "Edit"):  # Claude Code asks about those in Perch's own folder only
+        return ITSELF if _inside(_real(given["file_path"]), _real(str(home()))) else None
     if tool in ("Artifact", "CodeHost", "RemoteTrigger", "ShareOnboardingGuide"):
         return None if given.get("action") in ("list", "get") else PUBLISHES
     if tool == "ExitWorktree" and given.get("discard_changes"):
@@ -509,6 +518,9 @@ class _Check:
             return self.takes_in(args, cwd)
         if name == "ssh":
             return self.ssh(args, command)
+        if name == "trap":  # that is mostly tidying up, so only what leaves this computer counts
+            what = self.hands_on(_plain(args)[:1])
+            return what if what in (PUSHES, PUBLISHES, SENDS, CHANGES) else None
         helps = args[-1:] in (["--help"], ["--version"]) or args == ["-h"]
         if helps and not name.endswith(".sh"):  # many scripts go ahead anyway
             return None
@@ -652,6 +664,10 @@ class _Check:
                     return what
                 after_option = False
         return None
+
+    def hands_on(self, words: list[str]) -> str | None:
+        """A command for another program to run: in one word, or as it is."""
+        return self.script(words[0] if len(words) == 1 else shlex.join(words), "Bash", None)
 
     def a_shell(self, name: str, args: list[str], command: Command, cwd: str | None) -> str | None:
         windows = name in ("pwsh", "powershell", "cmd")
@@ -931,7 +947,14 @@ class _Check:
         if verb == "send-email":
             return SENDS
         if verb == "submodule" and order == ["foreach"]:
-            return self.script(" ".join(plain[1:]), "Bash", None)
+            rest = args[args.index("foreach") + 1 :]
+            return self.hands_on(list(dropwhile(lambda word: word.startswith("-"), rest)))
+        if verb == "bisect" and order == ["run"]:
+            return self.hands_on(args[args.index("run") + 1 :])
+        if verb == "rebase":
+            words = [w for a in args for w in (a.split("=", 1) if a[:7] == "--exec=" else [a])]
+            steps = [word for before, word in zip(words, words[1:]) if before in ("-x", "--exec")]
+            return next(filter(None, (self.hands_on([step]) for step in steps)), None)
         if verb == "checkout":
             new = letters & {"b", "t"} or options & {"--orphan", "--track"}
             path = os.path.join(cwd, *order) if cwd else ""

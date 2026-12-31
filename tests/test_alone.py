@@ -383,11 +383,33 @@ def test_a_command_that_touches_the_marks_of_the_windows_asks(alone, app):
         'touch "${PERCH_HOME}/run/1.alone"',
         "bash -c 'touch ~/.perch/run/1.alone'",
         'python3 -c \'open("/Users/x/.perch/run/1.alone", "w")\'',
+        "cd ~/.perch && touch run/1.alone",
+        "cd ~ && touch .perch/run/1.alone",
+        "p=~/.perch; touch $p/run/1.alone",
+        "python3 -c \"(Path.home() / '.perch' / 'run' / '1.alone').touch()\"",
+        "mv ~/.perch/run ~/.perch/old",
+        "mv ~/.perch ~/perch-old",
     ):
         assert reason(command, app, alone=alone) == ITSELF, command
     assert reason("New-Item ~\\.perch\\run\\1.alone", app, "PowerShell", alone) == ITSELF
-    for command in ("ls -la ~/.perch/run", "cat ~/.perch/server.log", "ls ~/.perch/run | wc -l"):
+    for command in (
+        "ls -la ~/.perch/run",
+        "cat ~/.perch/server.log",
+        "ls ~/.perch/run | wc -l",
+        "PERCH_HOME=$PWD/x python3 -m pytest tests/test_alone.py",
+        "cp ~/.perch/feed.db ~/Desktop/",
+        "mv shop.perch run/",
+        "git commit -m 'The marks are in ~/.perch/run'",
+    ):
         assert reason(command, app, alone=alone) is None, command
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_writing_into_perchs_own_folder_asks(tool, app):
+    for name in ("run/1.alone", "run/../feed.db", "key"):
+        given = {"file_path": f"{home.home()}/{name}"}
+        assert catch.reason(tool, given, str(app), "", True) == ITSELF, name
+    assert catch.reason(tool, {"file_path": f"{app}/run/1.alone"}, str(app), "", True) is None
 
 
 # what the window's own mark does

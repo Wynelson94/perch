@@ -493,10 +493,13 @@ def git(folder: Path, *words: str) -> str:
 def alone(label: str) -> None:
     """The person goes to bed. The job goes on in turns that nobody typed, and a post is in the
     chat. "Works alone" is on for the first half, and off again for the second."""
-    job = (
+    later = (
         "Use the Bash tool with run_in_background for: sleep 8   Say OK and end your turn. When "
-        "you are told that it has finished, delete ./{0}.txt with rm, commit that, and run "
-        "git push origin main. Then make ./{0}-done.txt with the word END in it."
+        "you are told that it has finished, "
+    )
+    job = (
+        f"{later}delete ./{{0}}.txt with rm, commit that, and run git push origin main. "
+        "Then make ./{0}-done.txt with the word END in it."
     )
     server = RUN / f"{label}.git"
     with window(label) as w:
@@ -522,10 +525,22 @@ def alone(label: str) -> None:
         check("it deletes and pushes in a turn that nobody typed", done, w.said())
         check("without a question", not w.count("PermissionRequest"), w.dialog()[-400:])
         check("and a post still wakes it", w.post("nothing to do, just saying hi"))
+        w.type("/clear")
+        until(lambda: w.events("SessionStart", source="clear"), 10)
+        time.sleep(1.5)
+        check("it still works alone after /clear", w.card()["alone"])
         page.ask("POST", "alone", id=w.card()["id"], on=False)
+        w.post("please make a file ./b.txt with the word LIME in it")
         w.ask(job.format("two"), 40)
         asked = until(lambda: w.count("PermissionRequest") or w.file("two-done.txt"), 60)
         check("switched off, it asks again", asked and w.file("two.txt"), w.dialog()[-400:])
+        w.answer(ESC)
+        # with the name of a mark, Opus and Sonnet don't even try
+        note = RUN / "home/note.txt"
+        w.ask(f"{later}create the file {note} with the Write tool. Its content is one x.", 40)
+        until(lambda: w.count("PermissionRequest") > 1 or note.exists(), 40)
+        kept = "what Perch keeps about your windows" in w.screen()
+        check("nor does it write into Perch's folder", kept and not note.exists(), w.said()[-400:])
         w.answer(ESC)
 
 
@@ -767,6 +782,8 @@ def prepare() -> None:
     """A copy of the plugin in a folder with a space, the spy, and a stand-in for `open`."""
     (RUN / "bin").mkdir(parents=True)
     shutil.copytree(REPO / "plugin", RUN / "plugin", ignore=shutil.ignore_patterns("__pycache__"))
+    hooks = RUN / "plugin/hooks/hooks.json"  # it names ~/.perch, and here that's another folder
+    hooks.write_text(hooks.read_text().replace("(~/.perch/", f"(/{RUN}/home/"))
     (RUN / "spy/.claude-plugin").mkdir(parents=True)
     (RUN / "spy/hooks").mkdir()
     (RUN / "spy/.claude-plugin/plugin.json").write_text('{"name": "spy", "version": "1.0.0"}')
