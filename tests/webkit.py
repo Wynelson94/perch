@@ -107,7 +107,7 @@ class Page(chrome.Page):
         self.browser, self.person = browser, person
         self.number = next(browser.numbers)
         self.before, self.where = [NOTES], {"width": 1360, "height": 900}
-        self.opened = False
+        self.opened = self.night = False
         self.notes: dict[str, list[Any]] = {"testErrors": [], "testSent": []}
 
     def order(self, do: str, **more: Any) -> Any:
@@ -130,7 +130,7 @@ class Page(chrome.Page):
 
     def go(self, url: str) -> None:
         if not self.opened:
-            how = {"person": self.person, "forgetful": self.browser.forgetful}
+            how = {"person": self.person, "forgetful": self.browser.forgetful, "dark": self.night}
             self.order("open", before=self.before, **how, **self.where)
             self.opened = True
         self.collect()  # they go away with the page
@@ -183,6 +183,11 @@ class Page(chrome.Page):
         self.where = {"width": width, "height": height}
         if self.opened:
             self.order("size", **self.where)
+
+    def dark(self, on: bool) -> None:
+        self.night = on
+        if self.opened:
+            self.order("look", dark=on)
 
     def shot(self, path: str | Path) -> None:
         time.sleep(0.2)  # what just changed may not be drawn yet

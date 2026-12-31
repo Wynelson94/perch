@@ -223,6 +223,11 @@ class Page:
             mobile=False,
         )
 
+    def dark(self, on: bool) -> None:
+        """As on a computer that is set to dark, or to light."""
+        look = {"name": "prefers-color-scheme", "value": "dark" if on else "light"}
+        self.tell("Emulation.setEmulatedMedia", features=[look])
+
     def shot(self, path: str | Path) -> None:
         picture = self.tell("Page.captureScreenshot", format="png")["data"]
         Path(path).write_bytes(base64.b64decode(picture))
