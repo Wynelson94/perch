@@ -286,7 +286,7 @@ class Store:
             if row is None or at - row["state_at"] <= A_BREATH:
                 return None
             self.set_state(pid, "working", at)
-            return row["state_at"] if row["state"] == "idle" and at >= row["heard_at"] else None
+            return row["state_at"] if row["state"] == "idle" else None
 
     def _when(self, at: float | None) -> float:
         """A time from a caller, never later than now."""

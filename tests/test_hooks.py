@@ -597,6 +597,23 @@ def test_auto_mode_and_a_subagent(helped):
     assert cards(helped) == RUN_ANYWAY
 
 
+@pytest.mark.parametrize("post, more", [(POSTED, {}), ("", SUB)])
+def test_what_is_allowed_somewhere_else_does_not_answer_it(helped, monkeypatch, post, more):
+    """In the turn of a post, or for a helper that still runs in the background."""
+    monkeypatch.setattr(store, "A_BREATH", 0)
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    if post:
+        prompt(post)
+    hooks.answer(event("PermissionRequest", tool_name="Bash", tool_input=BASH, **more))
+    step("c2", **more)
+    if post:
+        stop()
+    assert cards(helped) == RUN_ANYWAY and window(helped)["state"] == "waiting"
+
+
 def test_it_asks_until_someone_types_there(helped):
     """A post, and even other work for it, leaves Claude Code's question where it is."""
     prompt("go on")

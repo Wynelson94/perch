@@ -193,6 +193,38 @@ def test_posts_that_came_with_a_prompt_do_not_come_again_once_claude_went_on(fee
     assert "lines" not in feed.turn(ME, "session", None)
 
 
+@pytest.mark.parametrize("seconds, state, left", [(1, "waiting", 1), (5, "working", 0)])
+def test_a_step_right_after_the_end_of_a_turn_still_belongs_to_it(
+    feed, clock, seconds, state, left
+):
+    start(feed)
+    feed.turn(ME, "session", None)
+    feed.asks(ME, "blocked", "Auto mode said no.")
+    clock.tick(1)
+    feed.rest(ME)
+    clock.tick(seconds)
+    feed.moved(ME)
+    now = feed.state()
+    assert now["windows"][0]["state"] == state and len(now["asks"]) == left
+
+
+def test_what_somebody_has_allowed_counts_even_if_it_is_reported_last(feed, clock):
+    """Reports can arrive out of order: here the end of the turn comes before its only step."""
+    start(feed)
+    feed.turn(ME, "session", None)
+    feed.asks(ME, "blocked", "Auto mode said no.")
+    clock.tick(1)
+    feed.rest(ME)
+    assert feed.state()["asks"]
+    clock.tick(60)
+    allowed = clock()
+    clock.tick(10)
+    feed.rest(ME)
+    feed.moved(ME, at=allowed)
+    window = feed.state()["windows"][0]
+    assert feed.state()["asks"] == [] and window["state"] == "idle"
+
+
 def test_a_post_counts_only_once_the_helper_has_printed_it(feed):
     start(feed, title="docs")
     feed.page_post("@docs one")
