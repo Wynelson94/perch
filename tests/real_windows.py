@@ -216,6 +216,11 @@ class Window:
             lines = [line.rstrip() for line in self._screen.display]
         return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
 
+    def tab(self) -> str:
+        """What the terminal's tab says, without the sign that Claude Code puts in front."""
+        with self._drawing:
+            return re.sub(r"^\W+", "", self._screen.title)
+
     def dialog(self) -> str:
         """The question Claude Code shows instead of the box for prompts, or nothing."""
         shown = self.screen()
@@ -728,6 +733,54 @@ def resume(label: str) -> None:
             first.tidy()
 
 
+def tab(label: str) -> None:
+    """The name a window picks is on its terminal's tab as well. One from the person stays there."""
+    first = None
+    try:
+        with window(label, saved=True) as w:
+            first = w
+            w.ready()
+            w.ask("Run this command, just as it is: perch name 'bay leaf' 🌿")
+            w.ask("Reply with just the word ONE")
+            check("the name a window picked is on its tab", w.tab() == "bay-leaf", w.tab())
+            w.ask("Run this command, just as it is: perch name oak 🌰")
+            w.ask("Reply with just the word TWO")
+            check("so is the next one", w.tab() == "oak", w.tab())
+            w.type("/clear")
+            until(lambda: w.events("SessionStart", source="clear"), 10)
+            w.ask("Reply with just the word THREE")
+            check("also after /clear", w.tab() == "oak", w.tab())
+            w.ask("Run this command, just as it is: perch name birch 🪵")
+            w.ask("Reply with just the word FOUR")
+            talk = w.events("SessionStart")[0]["session_id"]  # Claude Code calls that one oak
+            w.type(f"/resume {talk}")
+            until(lambda: w.events("SessionStart", source="resume"), 10)
+            w.ask("Reply with just the word FIVE")
+            got = w.card()["name"], w.tab()
+            check("an older talk doesn't bring the old name back", got == ("birch", "birch"), got)
+            w.type("/exit")
+            check("a closed window is off the page", on_page(lambda: not w.card(), 10))
+        with window(label, "--resume", talk, saved=True) as w:
+            w.ready()
+            check("and when the talk goes on later", w.tab() == "birch", w.tab())
+            with window(label, "--resume", talk, "--fork-session", saved=True) as fork:
+                fork.ready()
+                fork.ask("Reply with just the word SIX")
+                check("a fork of it gets a tab of its own", fork.tab() == "birch-2", fork.tab())
+                fork.type("/rename Garden Shed")
+                time.sleep(1)
+                fork.ask("Run this command, just as it is: perch name elm 🌲")
+                fork.ask("Reply with just the word SEVEN")
+                check("a title from the person stays", fork.tab() == "Garden Shed", fork.tab())
+                names = [
+                    card["name"] for card in page.state()["windows"] if card["folder"] == label
+                ]
+                check("while the page has the window's name", names == ["birch", "elm"], names)
+    finally:
+        if first:
+            first.tidy()
+
+
 def job(label: str) -> None:
     """An ordinary job, without a word about Perch. What does the feed get to see?"""
     with window(label, mode="auto", tools="default") as w:
@@ -763,6 +816,7 @@ SCENES = {
     "hooks-off-busy": lambda label: hooks_off(label, busy=True),
     "compact": compact,
     "resume": resume,
+    "tab": tab,
     "job": job,
 }
 

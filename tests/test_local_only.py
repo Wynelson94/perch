@@ -136,8 +136,9 @@ def test_only_these_programs_are_ever_started(monkeypatch):
     system.same_account(50000, 47717)
     system.open_page("http://127.0.0.1:47717/#code")
     programs = {Path(command[0]).name for command in started}
-    allowed = {Path(sys.executable).name, "lsof", "open", "browser"}
-    assert len(started) >= 2 and programs <= allowed | {"chrome.exe", "msedge.exe"}
+    allowed = {Path(sys.executable).name, "lsof", "open", "browser", "chrome.exe", "msedge.exe"}
+    linux = {"google-chrome", "chromium", "chromium-browser", "microsoft-edge"}
+    assert len(started) >= 2 and programs <= allowed | linux
 
 
 def test_the_page_names_no_other_address():

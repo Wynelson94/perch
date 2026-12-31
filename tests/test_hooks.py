@@ -202,6 +202,20 @@ def test_the_title_of_the_window_is_kept_up_to_date(helped):
     assert window(helped)["name"] == "blue-header"
 
 
+def test_claude_code_hears_what_the_window_calls_itself(feed):
+    hooks.answer(event("SessionStart", source="startup"))
+    feed.name(ME, "crumbs", "🥐")
+    assert prompt("hello") == {
+        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "crumbs"}
+    }
+    assert prompt("hello", session_title="crumbs") is None
+    feed.page_owner("Alex")  # with the rules, too
+    feed.name(ME, "scout")
+    answer = prompt("hello", session_title="crumbs")
+    assert "Alex" in said(answer, "UserPromptSubmit")
+    assert answer["hookSpecificOutput"]["sessionTitle"] == "scout"
+
+
 @pytest.mark.parametrize(
     "text",
     [

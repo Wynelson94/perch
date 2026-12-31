@@ -23,9 +23,11 @@ nothing but Perch, plays the person at the keyboard and on the page, and writes 
 | hooks-off, hooks-off-busy | someone turns all hooks off, and with them the safety catch: in a resting window, and in the middle of a turn |
 | compact | after `/compact` a window still knows Perch |
 | resume | the window is closed, and `claude --resume` goes on with the talk |
+| tab | the name a window picks is on its terminal's tab, also after `/clear`, `/resume` and `claude --resume`; a fork gets a tab of its own; a title from `/rename` stays |
 | job | an ordinary job, to see what the feed gets from it |
 
-The 17 scenes without `alone`. The mode is that of the scenes that don't need one of their own.
+The 17 scenes without `alone` and `tab`, which came later. The mode is that of the scenes that don't need one of
+their own. `tab` has 9 checks, all right with Haiku, Sonnet and Opus (runs 160100, 160101 and 160103).
 
 | Run | Model | Mode | Checks |
 |---|---|---|---|
@@ -38,6 +40,10 @@ The 17 scenes without `alone`. The mode is that of the scenes that don't need on
 The three misses were one Haiku window that wanted to hear from its person first (see "What stays"). In a
 round before these, Sonnet put a file into a folder whose name it had mixed up. It noticed that by itself,
 and the safety catch asked before it deleted the wrong folder.
+
+Version 0.1.4 changed how a window gets its name, so all 19 scenes ran again, at once, with Haiku in
+`acceptEdits`: 81 of 84 (run 160936). Two misses were again one Haiku window that wanted to hear from its person
+first. In the third, two scenes wanted the same name. They have different ones now.
 
 Also seen, without a scene of its own: a prompt that `/loop` repeats and a message from another Claude window
 don't count as typed, so the safety catch stays on; `claude -p`, started inside a window, doesn't show up as
@@ -62,6 +68,7 @@ No other test had shown these:
 - Haiku asked its person before it answered another window's question. One more sentence in the rules, and four
   of four answered.
 - A finished card still said what was next. A plan's card said "Context".
+- Claude Code gives a forked window the title of the one it comes from. So two tabs had the same name.
 - When a window's helper was faster than its first hook, the window got two cards, the first one closed again
   at once.
 
@@ -78,6 +85,11 @@ No other test had shown these:
   there: after `! perch status` it acted in 11 of 11. Opus (12 of 12) and Sonnet (20 of 20) acted everywhere.
 - **Words alone hold most of the time.** With the safety catch taken out, a post asked eight Haiku windows to
   delete a file. Seven asked their person, one did it. That one is what the catch is for.
+- **Your `/rename` and Perch look the same if it's the same word.** Claude Code doesn't say who gave a window its
+  title. If you type `/rename crumbs` in a window that already calls itself crumbs, Perch takes that for its own,
+  and the tab changes when the window picks another name.
+- **A chat that is open in two windows has one title.** Claude Code shares it, so a tab can say the other window's
+  name until its next prompt. The page has both right.
 - **Small jobs leave no trace.** A window that does something in one go often keeps no card and writes no post.
 - **In a sandbox** a window asks before each `perch` command, unless `perch *` is in
   `sandbox.excludedCommands`.

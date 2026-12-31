@@ -60,11 +60,12 @@ def _where(event: Event) -> dict[str, Any]:
     }
 
 
-def _context(name: str, *texts: str | None) -> Event | None:
+def _context(name: str, *texts: str | None, title: str | None = None) -> Event | None:
+    """`title`: what the talk is called from now on, on the terminal's tab as well."""
     text = "\n\n".join(text for text in texts if text)
-    if not text:
-        return None
-    return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
+    said = {"additionalContext": text, "sessionTitle": title}
+    said = {key: value for key, value in said.items() if value}
+    return {"hookSpecificOutput": {"hookEventName": name, **said}} if said else None
 
 
 def _other_perch() -> str:
@@ -114,7 +115,7 @@ def _prompt(event: Event, pid: int, at: float) -> Event | None:
         catch.post_entered(pid)
         _mark(pid, "").touch()  # the next step shows that they arrived
     rules = None if _other_perch() else got.get("rules")
-    return _context("UserPromptSubmit", rules, "\n".join(lines))
+    return _context("UserPromptSubmit", rules, "\n".join(lines), title=got.get("title"))
 
 
 def _stops(event: Event, pid: int, at: float) -> None:

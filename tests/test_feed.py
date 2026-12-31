@@ -541,6 +541,46 @@ def test_a_new_title_follows_the_window(feed):
     assert names(feed) == ["release-notes"]
 
 
+def test_the_name_a_window_picked_goes_on_its_tab(feed):
+    start(feed)
+    feed.name(ME, "crumbs", "🥐")
+    assert feed.turn(ME, "session", None) == {"title": "crumbs"}
+    assert feed.turn(ME, "session", "crumbs") == {}
+    feed.leave(ME)
+    assert feed.turn(ME, "session", None) == {}
+
+
+def test_a_title_counts_once_the_turn_goes_on(feed, clock):
+    """After Esc while the hook runs, the prompt is back in the box and its title is lost."""
+    start(feed)
+    feed.name(ME, "crumbs")
+    feed.turn(ME, "session", None)
+    feed.rest(ME)
+    before = clock()
+    clock.tick(1)
+    feed.name(ME, "trail")
+    assert feed.turn(ME, "session", "crumbs") == {"title": "trail"}
+    feed.rest(ME, at=before)  # that is news of the turn before
+    feed.rest(ME, interrupted=True)
+    assert feed.turn(ME, "session", "crumbs") == {"title": "trail"}
+    feed.rest(ME)
+    assert feed.turn(ME, "session", "crumbs") == {}  # so now it is /rename
+    assert names(feed) == ["crumbs"]
+
+
+def test_a_title_that_is_reported_has_arrived(feed):
+    """The server can start again before the turn goes on, and then nothing else says so."""
+    start(feed)
+    feed.name(ME, "crumbs")
+    feed.turn(ME, "session", None)
+    feed.name(ME, "trail")
+    feed.turn(ME, "session", "crumbs")
+    feed = Feed(feed.store)
+    assert feed.turn(ME, "session", "trail") == {}
+    assert feed.turn(ME, "session", "crumbs") == {}  # so this is /rename
+    assert names(feed) == ["crumbs"]
+
+
 def test_the_sweep_closes_windows_that_are_gone_and_tidies_their_files(feed, dead_pid):
     start(feed, title="docs")
     start(feed, pid=dead_pid, title="gone")

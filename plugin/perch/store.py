@@ -54,6 +54,7 @@ _FORGED = re.compile(rf"{_LABEL}[:;>|=~\u2192]|,\s*{_LABEL}[\u2010-\u2015-]")
 _FLAG = re.compile("[\U0001f1e6-\U0001f1ff]{2}")
 _LETTERS = re.compile("[\u2460-\u24ff\U0001f100-\U0001f1ff]")  # in a circle or a box
 
+PICKED = 2  # in `named`: the window picked its name itself. Before 0.1.4 that was 1, as for /rename
 VERSION = 1  # of the tables
 _TABLES = f"""
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -92,6 +93,11 @@ CREATE TABLE wakes (batch INTEGER PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE pairs (a INTEGER, b INTEGER, after_post INTEGER NOT NULL, PRIMARY KEY (a, b));
 PRAGMA user_version = {VERSION};
 """
+# What Perch called a talk in a window, or NULL when its title is from a person. Until a new one has
+# arrived, also the one `before`. It needs no new number: older versions don't look at this table.
+_TITLES = """CREATE TABLE IF NOT EXISTS titles (
+    session TEXT, win INTEGER, title TEXT, before TEXT, PRIMARY KEY (session, win)
+)"""
 
 Row = sqlite3.Row
 
@@ -142,6 +148,7 @@ class Store:
             if not version:
                 for statement in _TABLES.split(";"):
                     self._db.execute(statement)
+            self._db.execute(_TITLES)
 
     def close(self) -> None:
         with self._lock:
@@ -206,6 +213,12 @@ class Store:
             folder = "home folder"
         with self._change():
             row, private = self._row(pid), False
+            ours = self._ours(title, session)
+            if source == "clear" and row is not None:  # it takes the title of the last talk along
+                ours = ours or self._ours(title, row["session"])
+            if source == "fork":  # so does this one, and nothing says which talk it comes from
+                theirs = self._one("SELECT 1 FROM windows WHERE title = ?", title)
+                ours = ours or (self._ours(title) and not theirs)
             if row is not None and row["session"] != session and source in ("startup", "resume"):
                 private = source == "resume" and bool(row["private"])  # the window stays private
                 self._close(row)
@@ -231,16 +244,22 @@ class Store:
                     "INSERT INTO windows"
                     " (pid, session, folder, title, name, emoji, named, state, state_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?)",
-                    *(pid, session, folder, title, name, self._free_emoji(), bool(given)),
-                    self.now(),
+                    *(pid, session, folder, None if ours else title, name, self._free_emoji()),
+                    *(PICKED if ours else bool(given), self.now()),
                 ).lastrowid
             else:
                 win = row["id"]
                 self._run(
                     "UPDATE windows SET session = ?, folder = ? WHERE id = ?", session, folder, win
                 )
-                self._retitle(row, title)
+                if not ours:
+                    self._retitle(row, title)
+                elif not row["named"]:  # the helper was faster, and it doesn't know the title
+                    self._call(row, self._free_name(words.slug(title or ""), win))
+                    self._set(row, named=PICKED)
             self._run("INSERT OR REPLACE INTO talks VALUES (?, ?)", session, win)
+            if title:
+                self._note_title(session, win, title if ours else None)
             if private:
                 self._run("UPDATE windows SET private = 1 WHERE id = ?", win)
             if source != "listen":  # a hook reported it
@@ -301,12 +320,56 @@ class Store:
         """A time from a caller, never later than now."""
         return self.now() if at is None else min(at, self.now())
 
-    def retitle(self, pid: int, title: str | None) -> None:
-        title = _title(title)
+    def retitle(self, pid: int, title: str | None) -> str | None:
+        """What Claude Code calls this talk. A title from a person stays, and when it is new, the
+        window goes by it, too. For the others, returns the title that the talk should get now:
+        the name that its window has picked."""
+        given, title = bool(title), _title(title)
+        with self._change():
+            row = self._row(pid)
+            if row is None:
+                return None
+            talk = row["session"], row["id"]
+            sql = "SELECT title, before FROM titles WHERE session = ? AND win = ?"
+            known = self._one(sql, *talk)
+            sql = "SELECT 1 FROM titles WHERE session = ? AND title IS NULL"
+            person = self._one(sql, row["session"]) is not None  # gave it one, in any window
+            # A talk can be open in two windows, and then they share its title. One that looks
+            # like a key is a person's, too.
+            if given and not self._ours(title, row["session"]) or person and not given:
+                self._retitle(row, title)
+                self._note_title(*talk, None)
+                return None
+            if known and known["before"] and title == known["title"]:
+                self._note_title(*talk, title)  # it has arrived, even if the server has restarted
+            if person:
+                return None
+            picked = row["named"] == PICKED or (row["named"] and row["title"] is None)
+            if not picked or title == row["name"]:
+                return None
+            self._note_title(*talk, row["name"], before=title)
+            return str(row["name"])
+
+    def title_arrived(self, pid: int) -> None:
+        """Until then the talk can still have the one before. After that, only a person can give
+        it that one again."""
         with self._change():
             row = self._row(pid)
             if row:
-                self._retitle(row, title)
+                talk = row["session"], row["id"]
+                self._run("UPDATE titles SET before = NULL WHERE session = ? AND win = ?", *talk)
+
+    def _ours(self, title: str | None, session: str | None = None) -> bool:
+        """Whether Perch gave this title to a talk, that one or any. Claude Code reports it just
+        like one from a person, also when an older talk comes back."""
+        sql = "SELECT 1 FROM titles WHERE ? IN (title, before) AND session = coalesce(?, session)"
+        return bool(self._one(sql, title, session))
+
+    def _note_title(
+        self, session: str, win: int | None, title: str | None, before: str | None = None
+    ) -> None:
+        """What Perch calls this talk in this window. None: its title is from a person."""
+        self._run("INSERT OR REPLACE INTO titles VALUES (?, ?, ?, ?)", session, win, title, before)
 
     def rename(self, pid: int, name: str, emoji: str | None = None) -> dict[str, Any]:
         _no_secrets(name)
@@ -326,7 +389,7 @@ class Store:
                     if emoji and other["emoji"] == emoji:
                         raise Refused(f"{emoji} is taken by @{other['name']}.")
             self._call(row, wanted, emoji)
-            self._set(row, named=1)
+            self._set(row, named=PICKED)
             return self._public(self._row(pid) or row)
 
     def close_older(self, started: float) -> None:
@@ -782,7 +845,7 @@ class Store:
             name = words.slug(title)
             if name:
                 self._call(row, self._free_name(name, row["id"]))
-            self._set(row, title=title, named=bool(name or row["named"]))
+            self._set(row, title=title, named=1 if name else row["named"])
 
     # closing and coming back
 

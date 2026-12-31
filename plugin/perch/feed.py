@@ -33,6 +33,7 @@ class Feed:
         self._rev = 0
         self._helpers: dict[int, tuple[float, float]] = {}  # window: helper's start, last call
         self._handed: dict[int, tuple[int, float]] = {}  # window: what went with a prompt, when
+        self._titled: dict[int, float] = {}  # window: when a title went with a prompt
         self._joined: dict[int, float] = {}  # window: when
         self._ended: set[int] = set()
         self._codes: dict[str, float] = {}
@@ -97,11 +98,13 @@ class Feed:
         window = self.store.window(pid) or self._join(pid, session, cwd, title, "listen")
         if window["left"]:
             return {}
-        self.store.retitle(pid, title)
+        title = self.store.retitle(pid, title)
+        if title:
+            self._titled[pid] = self.store.now()
         self.store.set_state(pid, "working", at)
         # typing there is the answer to a question without a box, too
         self.store.clear_asks(pid, WINDOW_KINDS if typed else FROM_HOOKS, at)
-        reply: Reply = {}
+        reply: Reply = {"title": title} if title else {}
         if not window["told"]:
             reply["rules"] = self._rules(self.store.window(pid) or window)
             self.store.set_told(pid)
@@ -117,10 +120,16 @@ class Feed:
     def _went_on(self, pid: int, at: float | None, agent: str = "") -> None:
         """The turn goes on, so what went with its prompt has arrived. Esc while the hook runs
         puts the prompt back into the box, and the posts would be lost if they counted before."""
+        if agent:
+            return
         batch, handed = self._handed.get(pid, (0, 0.0))
-        if batch and not agent and (at is None or at >= handed):
+        if batch and (at is None or at >= handed):
             self._handed.pop(pid, None)
             self.store.arrived(pid, batch)
+        titled = self._titled.get(pid)
+        if titled is not None and (at is None or at >= titled):
+            self._titled.pop(pid, None)
+            self.store.title_arrived(pid)
 
     def asks(
         self,
@@ -432,10 +441,11 @@ class Feed:
             number = file.name.split(".")[0]
             if not (number.isdigit() and system.alive(int(number))) or _left_over(file):
                 remove(file)
-        known = {*self._helpers, *self._handed, *self._joined, *self._ended}
+        known = {*self._helpers, *self._handed, *self._titled, *self._joined, *self._ended}
         for pid in [pid for pid in known if not system.alive(pid)]:
             self._helpers.pop(pid, None)
             self._handed.pop(pid, None)
+            self._titled.pop(pid, None)
             self._joined.pop(pid, None)
             self._ended.discard(pid)
         if self._pages or self.store.open_pids():

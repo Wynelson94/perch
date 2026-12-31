@@ -89,6 +89,208 @@ def test_a_new_rename_title_renames_the_window_once(store):
     assert store.window(1)["name"] == "release-notes"
 
 
+def test_the_talk_is_called_what_the_window_calls_itself(store):
+    """So the terminal's tab says the same as the page."""
+    add(store, 1)
+    assert store.retitle(1, None) is None  # a bird's name is only borrowed
+    store.rename(1, "crumbs", "🥐")
+    assert store.retitle(1, None) == "crumbs"
+    assert store.retitle(1, "crumbs") is None  # it has that title now
+    store.rename(1, "trail")
+    store.rename(1, "scout")
+    assert store.retitle(1, "crumbs") == "scout"
+    assert store.window(1)["name"] == "scout"  # its own old title is no news
+
+
+def test_a_title_that_got_lost_on_the_way_is_sent_again(store):
+    add(store, 1)
+    store.rename(1, "crumbs")
+    assert [store.retitle(1, None) for _ in range(2)] == ["crumbs", "crumbs"]
+    store.title_arrived(1)
+    store.rename(1, "trail")
+    assert [store.retitle(1, "crumbs") for _ in range(2)] == ["trail", "trail"]
+    assert store.window(1)["name"] == "trail"
+    store.end(1)
+    assert add(store, 2, "crumbs", "resume", "session-1")["name"] == "trail"
+    assert store.retitle(2, "crumbs") == "trail"
+
+
+def test_a_person_can_have_the_name_back_that_a_window_gave_up(store):
+    add(store, 1)
+    store.rename(1, "crumbs")
+    store.retitle(1, None)
+    store.rename(1, "trail")
+    store.retitle(1, "crumbs")
+    store.title_arrived(1)
+    assert store.retitle(1, "crumbs") is None  # so this is /rename
+    assert store.window(1)["name"] == "crumbs"
+    store.rename(1, "scout")
+    assert store.retitle(1, "crumbs") is None
+
+
+@pytest.mark.parametrize("title", ["Garden Shed", "🦊", KEYLIKE, "Crumbs"])
+def test_a_title_from_a_person_stays(store, title):
+    """Claude Code would let Perch write over it, and doesn't say whose title it is."""
+    add(store, 1, title)
+    store.rename(1, "wren")
+    assert store.retitle(1, title) is None
+    add(store, 2)
+    store.rename(2, "crumbs")
+    assert store.retitle(2, None) == "crumbs"
+    assert store.retitle(2, title) is None
+    store.rename(2, "scout")
+    assert store.retitle(2, title) is None
+
+
+def test_a_title_from_a_person_stays_when_a_report_leaves_it_out(store):
+    add(store, 1, "Garden Shed")
+    store.rename(1, "wren")
+    assert store.retitle(1, None) is None
+    store.retitle(1, "Trail")
+    store.rename(1, "wren")
+    assert store.retitle(1, None) is None
+
+
+def test_a_name_from_a_person_is_for_the_talk_they_gave_it_to(store):
+    """The window goes by it. But Perch doesn't put it on another talk."""
+    add(store, 1, session="talk-a")
+    add(store, 1, source="clear", session="talk-b")
+    store.retitle(1, "Garden Shed")
+    assert add(store, 1, source="resume", session="talk-a")["name"] == "garden-shed"
+    assert store.retitle(1, None) is None
+
+
+@pytest.mark.parametrize("title", ["Garden Shed", "🦊"])  # that one is no name for a window
+def test_a_name_that_a_window_picked_goes_with_it_to_another_talk(store, title):
+    add(store, 1, session="talk-a")
+    add(store, 1, source="clear", session="talk-b")
+    store.rename(1, "wren")
+    store.retitle(1, title)
+    if title == "Garden Shed":
+        store.rename(1, "wren")
+    add(store, 1, source="resume", session="talk-a")
+    assert store.retitle(1, None) == "wren"
+
+
+def test_a_talk_that_comes_back_gets_the_name_its_window_has_now(store):
+    add(store, 1, session="talk-a")
+    store.rename(1, "crumbs")
+    store.retitle(1, None)
+    store.end(1)
+    add(store, 2)
+    store.rename(2, "crumbs")
+    assert add(store, 3, "crumbs", "resume", "talk-a")["name"] == "crumbs-2"
+    assert store.retitle(3, "crumbs") == "crumbs-2"
+
+
+@pytest.mark.parametrize("pid", [1, 2])  # in the same window, or in a new one
+def test_an_older_talk_does_not_bring_the_old_name_back(store, pid):
+    """Claude Code keeps a title with its talk, and reports it when that comes back."""
+    add(store, 1, session="talk-a")
+    store.rename(1, "oak")
+    store.retitle(1, None)
+    add(store, 1, "oak", "clear", "talk-b")
+    store.rename(1, "elm")
+    assert store.retitle(1, "oak") == "elm"
+    if pid != 1:
+        store.end(1)
+    assert add(store, pid, "oak", "resume", "talk-a")["name"] == "elm"
+    assert store.retitle(pid, "oak") == "elm"
+
+
+@pytest.mark.parametrize("closed", [False, True])  # /resume can rename one that isn't open, too
+def test_a_talk_that_a_person_renamed_is_theirs_from_then_on(store, closed):
+    add(store, 1, session="talk-a")
+    store.rename(1, "oak")
+    store.retitle(1, None)
+    if closed:
+        store.end(1)
+        add(store, 1, "Garden Shed", "resume", "talk-a")
+    else:
+        store.retitle(1, "Garden Shed")
+    store.retitle(1, "oak")  # a word that Perch had used, too
+    store.end(1)
+    add(store, 2, "oak", "resume", "talk-a")
+    store.rename(2, "fig")
+    assert store.retitle(2, "oak") is None
+
+
+@pytest.mark.parametrize("first", [None, "listen"])  # the helper can be faster than the hook
+def test_a_talk_that_is_open_twice_has_two_names(store, first):
+    add(store, 1, session="talk-a")
+    store.rename(1, "oak")
+    store.retitle(1, None)
+    if first:
+        add(store, 2, None, first, "talk-a")
+    assert add(store, 2, "oak", "resume", "talk-a")["name"] == "oak-2"
+    assert store.retitle(2, "oak") == "oak-2"
+    store.title_arrived(2)
+    store.rename(1, "elm")
+    assert store.retitle(1, "oak") == "elm"  # that window still has the title it got
+
+
+def test_a_talk_that_is_open_twice_does_not_rename_its_first_window(store):
+    """Claude Code keeps one title for both, and tells the first one what the second one got."""
+    add(store, 1, session="talk-a")
+    store.rename(1, "fig")
+    store.retitle(1, None)
+    add(store, 2, "fig", "resume", "talk-a")
+    assert store.retitle(2, "fig") == "fig-2"
+    assert store.retitle(1, "fig-2") == "fig"
+    assert store.window(1)["name"] == "fig"
+
+
+def test_a_title_from_a_person_stays_in_both_windows_of_a_talk(store):
+    add(store, 1, session="talk-a")
+    store.rename(1, "oak")
+    store.retitle(1, None)
+    add(store, 2, "oak", "resume", "talk-a")
+    store.retitle(2, "oak")
+    store.retitle(1, "Garden Shed")
+    store.rename(2, "fig")
+    assert store.retitle(2, "oak-2") is None  # it hasn't heard of that yet
+
+
+@pytest.mark.parametrize("first", [None, "listen"])
+def test_a_forked_talk_gets_a_title_of_its_own(store, first):
+    """Claude Code gives it the title of the other one, and then two tabs would say the same."""
+    add(store, 1)
+    store.rename(1, "plum")
+    store.retitle(1, None)
+    if first:
+        add(store, 2, None, first)
+    assert add(store, 2, "plum", "fork")["name"] == "plum-2"
+    assert store.retitle(2, "plum") == "plum-2"
+    assert add(store, 3, "plum", "fork")["name"] == "plum-3"
+    assert store.retitle(3, "plum") == "plum-3"
+
+
+def test_a_fork_keeps_a_title_from_a_person(store):
+    add(store, 1)
+    store.rename(1, "kettle")
+    store.retitle(1, None)
+    store.end(1)
+    add(store, 2)
+    store.retitle(2, "kettle")  # by chance the same word
+    for pid, title in ((3, "kettle"), (4, "Garden Shed")):
+        add(store, pid, title, "fork")
+        store.rename(pid, f"wren-{pid}")
+        assert store.retitle(pid, title) is None
+
+
+def test_windows_that_named_themselves_before_0_1_4_get_their_titles(tmp_path, clock):
+    old = Store(tmp_path / "feed.db", now=clock)
+    for pid, title in ((1, None), (2, "Garden Shed")):
+        add(old, pid, title)
+        old.rename(pid, f"wren-{pid}")
+    old._run("UPDATE windows SET named = 1")
+    old._run("DROP TABLE titles")
+    old.close()
+    store = Store(tmp_path / "feed.db", now=clock)
+    assert store.retitle(1, None) == "wren-1"
+    assert store.retitle(2, "Garden Shed") is None
+
+
 # one card per window
 
 
