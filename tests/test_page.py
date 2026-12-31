@@ -6,7 +6,7 @@ import re
 from html.parser import HTMLParser
 
 import pytest
-from perch import server
+from perch import server, store
 
 WEB = server.HERE / "web"
 PRIVATE_TYPING = {  # browsers can send what is typed to their maker for these
@@ -48,6 +48,11 @@ def test_nothing_typed_is_offered_to_the_browsers_maker(tags):
 
 def test_the_page_makes_no_text_box_the_check_above_would_miss(script):
     assert not re.search(r"contenteditable|designMode|['\"](?:input|textarea)['\"]", script, re.I)
+
+
+def test_every_card_of_a_window_says_what_to_do_about_it(script):
+    says = re.search(r"const ANSWER = \{.*?\n(.*?)\n\};", script, re.S)[1]
+    assert set(re.findall(r"^  (\w+): '", says, re.M)) == set(store.WINDOW_KINDS)
 
 
 def test_nothing_shown_is_offered_for_translation(tags):

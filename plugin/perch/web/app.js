@@ -7,6 +7,7 @@ const ANSWER = { // what to do about a card from a window
   plan: 'Answer in its window',
   ask: 'Answer in its window',
   permission: 'Answer in its window. Goes away once Claude goes on.',
+  blocked: 'Answer in its window',
   stopped: 'Look in its window',
 };
 const POSTS = { // when posts don't reach a window by themselves

@@ -513,6 +513,136 @@ def test_a_notice_does_not_replace_the_better_text(helped):
     assert cards(helped) == [("permission", "Wants to run: rm -rf node_modules")]
 
 
+# auto mode says no
+
+
+POSTED = """<task-notification>
+<summary>Monitor event: "Perch posts"</summary>
+<event>Sam, on the Perch page: @docs go with papaya</event>
+</task-notification>"""
+RUN_ANYWAY = [("blocked", "Auto mode said no. Still wants to run: rm -rf node_modules")]
+
+
+def blocked(call="c1", **more):
+    about = {"tool_name": "Bash", "tool_input": BASH, "tool_use_id": call, "reason": "[A rule]"}
+    assert hooks.answer(event("PermissionDenied", **about, **more)) is None
+
+
+def step(*calls, **more):
+    done = [{"tool_name": "Bash", "tool_use_id": call} for call in calls]
+    hooks.answer(event("PostToolBatch", tool_calls=done, **more))
+
+
+def test_what_auto_mode_blocked_is_a_card_once_the_turn_is_over(helped):
+    """Then Claude Code asks "Run anyway?" in the window, and reports that to nobody."""
+    prompt(POSTED)
+    blocked()
+    step("c1", "c2")  # its own step, with another call beside it
+    assert cards(helped) == [] and window(helped)["state"] == "working"
+    stop()
+    assert cards(helped) == RUN_ANYWAY and window(helped)["state"] == "waiting"
+
+
+def test_claude_code_only_asks_about_the_last_call_of_a_turn(helped):
+    prompt("go on")
+    blocked()
+    step("c1")
+    assert on("blocked")
+    step("c2")
+    assert not on("blocked")  # the steps after that cost nothing again
+    step("c3")
+    stop()
+    assert cards(helped) == [] and window(helped)["state"] == "idle"
+    prompt("go on")
+    blocked("c4")
+    step("c4")
+    step("c5")
+    blocked("c6")
+    step("c6")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+
+
+def test_auto_mode_and_a_subagent(helped):
+    """What it blocks in there is no question of the window, and what a subagent does next
+    doesn't take away the window's own."""
+    prompt("go on")
+    blocked(**SUB)
+    stop()
+    assert cards(helped) == []
+    prompt("go on")
+    blocked()
+    step("c1")
+    step("c2", **SUB)
+    hooks.answer(event("SubagentStop"))  # which one isn't said
+    assert on("blocked")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+
+
+def test_it_asks_until_someone_types_there(helped):
+    """A post, and even other work for it, leaves Claude Code's question where it is."""
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    prompt(POSTED)
+    step("c2")
+    assert cards(helped) == []  # not while it works
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+    prompt("leave it")
+    stop()
+    assert cards(helped) == [] and window(helped)["state"] == "idle"
+
+
+def test_once_somebody_has_allowed_it_the_card_is_gone(helped):
+    """Claude then makes the call again. Whether that begins with a prompt, nobody says."""
+    prompt("go on")
+    blocked()
+    step("c1")
+    stop()
+    assert cards(helped) == RUN_ANYWAY
+    step("c2")
+    assert cards(helped) == []
+
+
+def test_who_has_answered_it_can_put_the_card_away(helped):
+    """Nothing is reported when somebody says no there."""
+    prompt("go on")
+    blocked()
+    stop()
+    helped.page_clear(helped.state()["asks"][0]["id"])
+    assert cards(helped) == [] and window(helped)["state"] == "idle"
+    prompt(POSTED)
+    stop()
+    assert cards(helped) == []
+
+
+@pytest.mark.parametrize("source, left", [("user", []), ("session", RUN_ANYWAY)])
+def test_an_interrupt_after_auto_mode_said_no(helped, source, left):
+    prompt("go on")
+    blocked()
+    hooks.answer(event("Interrupt", source=source, reason="stop"))
+    assert cards(helped) == left
+
+
+def test_a_step_that_perch_missed_is_reported_again_after_a_block(helped, monkeypatch):
+    prompt("go on")
+    blocked()
+    step("c1")
+    with monkeypatch.context() as down:
+
+        def call(*args, **more):
+            raise client.Down
+
+        down.setattr(client, "call", call)
+        step("c2")
+    step("c3")
+    stop()
+    assert cards(helped) == []
+
+
 # going on
 
 

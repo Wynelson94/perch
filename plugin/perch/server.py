@@ -63,7 +63,7 @@ WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
         Feed.asks,
         {**_WHEN, "kind": str, "text": str, "agent?": str, "late?": bool},
     ),
-    "moved": (Feed.moved, {**_WHEN, "agent?": str}),
+    "moved": (Feed.moved, {**_WHEN, "agent?": str, "freed?": bool}),
     "rest": (
         Feed.rest,
         {**_WHEN, "running?": int, "alone?": bool, "error?": str, "interrupted?": bool},

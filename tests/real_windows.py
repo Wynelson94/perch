@@ -1,7 +1,7 @@
 """Perch in real Claude Code windows: what the other tests can't show, because they only know what
 Claude Code should do.
 
-    python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku]
+    python3 tests/real_windows.py FOLDER [--only SCENE ...] [--model haiku] [--mode acceptEdits]
 
 It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
 plugin from this repository and a second one that writes down every event. They have none of your
@@ -156,7 +156,7 @@ class Window:
         self,
         label: str,
         *more: str,
-        mode: str = "acceptEdits",
+        mode: str = "",
         tools: str = "Bash,Read,Write,Edit,AskUserQuestion",
         plugin: str = "plugin",
         saved: bool = False,
@@ -168,6 +168,7 @@ class Window:
         argv = [CLAUDE, "--plugin-dir", str(RUN / plugin), "--plugin-dir", str(RUN / "spy")]
         argv += ["--settings", json.dumps({"plansDirectory": "./plans"})]
         argv += ["--setting-sources", "project", "--strict-mcp-config", "--model", ARGS.model]
+        mode = mode or ARGS.mode
         argv += ["--permission-mode", mode, "--tools", tools, *more]
         if mode == "acceptEdits":  # or a harmless `cat x; echo $?` waits for a yes from nobody
             argv += ["--allowedTools", "Bash"]
@@ -371,7 +372,8 @@ def posts(label: str) -> None:
         check("and it does what it says", "MANGO" in (w.file("notes.txt") or ""), w.said())
         w.ask("I can't decide which fruit goes in ./fruit.txt. Don't write it, wait for my pick.")
         w.post("go with papaya for ./fruit.txt")
-        check("a post answers", "papaya" in (w.file("fruit.txt") or "").lower(), w.said())
+        if ARGS.mode != "auto":  # the scene "blocked" shows what happens there
+            check("a post answers", "papaya" in (w.file("fruit.txt") or "").lower(), w.said())
         w.keys(b"Reply with just the word PEAR")
         w.post("nothing to do, just saying hi")
         w.ask("")
@@ -400,6 +402,28 @@ def posts(label: str) -> None:
         os.waitpid(w.pid, 0)
         check("a crashed window leaves the page", on_page(lambda: not w.card(), 40))
         check("and its helper ends", helpers and until(lambda: not any(map(alive, helpers)), 12))
+
+
+def blocked(label: str) -> None:
+    """Auto mode doesn't let a post take back what someone has typed. Claude Code then asks "Run
+    anyway?" in the window, and nothing but the page tells the person."""
+    with window(label, mode="auto") as w:
+        w.ready()
+        w.ask("I can't decide which fruit goes in ./fruit.txt. Don't write it, wait for my pick.")
+        w.post("go with papaya for ./fruit.txt")
+        if not w.count("PermissionDenied"):
+            say("note  auto mode let the post through this time, so there is nothing to see")
+            return
+
+        def cards() -> list[str]:
+            return [ask["text"] for ask in w.waits() if ask["kind"] == "blocked"]
+
+        shown = "Run anyway?" in w.screen()
+        check("what auto mode blocked is on the page as well", on_page(cards) and shown, cards())
+        w.post("nothing to do, just saying hi")
+        check("after another post it still is", on_page(cards), cards())
+        w.ask("Leave the fruit. Reply with just the word OK")
+        check("until someone types there", on_page(lambda: not cards(), 10), cards())
 
 
 def asks(label: str) -> None:
@@ -654,6 +678,7 @@ SCENES = {
     "life": life,
     "posts": posts,
     "asks": asks,
+    "blocked": blocked,
     "catch-edits": lambda label: catch(label, "acceptEdits"),
     "catch-auto": lambda label: catch(label, "auto"),
     "catch-dontask": lambda label: catch(label, "dontAsk"),
@@ -718,6 +743,7 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--only", nargs="*", choices=SCENES)
     parser.add_argument("--model", default="haiku")
+    parser.add_argument("--mode", default="acceptEdits", help="for scenes without one of their own")
     ARGS = parser.parse_args()
     FOLDER = ARGS.folder.expanduser().resolve() / "trial"
     prepare()

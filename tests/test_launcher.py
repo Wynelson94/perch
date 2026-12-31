@@ -135,10 +135,14 @@ def test_without_the_number_of_a_window_there_is_nothing_to_report(perch, python
 
 @pytest.mark.parametrize(
     "kinds, starts",
-    [(["turn"], False), (["turn", "tell"], True), (["turn", "tell.a1"], True), ([], True)],
+    [
+        *[(["turn"], False), (["turn", "tell"], True), (["turn", "tell.a1"], True), ([], True)],
+        (["turn", "blocked"], True),
+    ],
 )
 def test_a_step_starts_perch_only_when_it_has_to_know(perch, programs, tmp_path, kinds, starts):
-    """When a card is open, or when Claude goes on after its turn was reported as over."""
+    """When a card is open, after auto mode has blocked a call, or when Claude goes on after its
+    turn was reported as over."""
     programs("python3", 'echo $# > "$WORDS"')
     marks(*kinds)
     assert perch("moved", WORDS=str(tmp_path / "words")) == NOTHING

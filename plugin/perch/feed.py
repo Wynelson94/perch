@@ -137,12 +137,15 @@ class Feed:
         self._touch()
         return {}
 
-    def moved(self, pid: int, at: float | None = None, agent: str = "") -> Reply:
-        """The window went on, or one of its subagents did, so nobody waits there any more."""
+    def moved(
+        self, pid: int, at: float | None = None, agent: str = "", freed: bool = False
+    ) -> Reply:
+        """The window went on, or one of its subagents did, so nobody waits there any more. `freed`:
+        it did something else after auto mode had blocked a call."""
         self._went_on(pid, at, agent)
         if not agent:
             self.store.went_on(pid, at)
-        self.store.clear_asks(pid, at=at, agent=agent)
+        self.store.clear_asks(pid, (*FROM_HOOKS, "blocked") if freed else FROM_HOOKS, at, agent)
         self._touch()
         return {}
 
@@ -160,7 +163,8 @@ class Feed:
         self._went_on(pid, at, ALL_AGENTS if interrupted else "")
         self.store.set_state(pid, "idle", at, running)
         agent = ALL_AGENTS if interrupted or alone else ""
-        self.store.clear_asks(pid, PROMPTS if error else FROM_HOOKS, at, agent)
+        kinds = PROMPTS if error else FROM_HOOKS
+        self.store.clear_asks(pid, (*kinds, "blocked") if interrupted else kinds, at, agent)
         if error:
             self.store.ask(pid, "stopped", f"Stopped: {error}", at)
         self._touch()

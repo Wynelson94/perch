@@ -92,6 +92,17 @@
         ]
       }
     ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
     "Notification": [
       {
         "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale",

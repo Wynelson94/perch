@@ -69,7 +69,7 @@ def test_perch_hears_of_everything_it_knows():
 def test_a_window_waits_only_where_an_answer_or_the_order_matters():
     waits = {(event, runs(hook)) for event, _, hook in ALL if not hook.get("async")}
     assert waits == {
-        *((event, "hook") for event in (*hooks._TURNS, "PreToolUse")),
+        *((event, "hook") for event in (*hooks._TURNS, "PreToolUse", "PermissionDenied")),
         *((event, "catch") for event in ("PreToolUse", "PreSkillShellCommand")),
     }
 
