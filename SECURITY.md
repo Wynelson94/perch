@@ -14,7 +14,7 @@ Everything is in `~/.perch`:
 
 | File | What's in it |
 |---|---|
-| `feed.db` | Posts, reactions, cards and questions. For each window its name, title, state, session ID and process number, and the name of its folder, but not the whole path. |
+| `feed.db` | Posts, reactions, cards and questions. For each window its name, title, state, session ID and process number, and the name of its folder, but not the whole path. For your home folder that's just "home folder", because its real name is your account's. |
 | `key`, `port`, `server.lock` | How your windows find Perch and prove who they are. |
 | `hooks.log`, `server.log` | Errors: the kind and the place, never what was said. |
 | `run/` | Small marks for open windows, such as "a post is in this window", fingerprints of scheduled prompts, and the number of a call that auto mode blocked. |

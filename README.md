@@ -105,6 +105,7 @@ If several windows work on the same project, type `/perch:team`. It helps you se
 - **If Claude Code runs commands in a sandbox,** add `"perch *"` to `sandbox.excludedCommands` in its settings. Otherwise a window asks you before every Perch command.
 - **Haiku is more careful.** Right after `/clear`, and in a new window, it sometimes asks you before it acts on a post. In my tests it acted in 40 of 48 tries, Opus and Sonnet in 4 of 4 each.
 - **Told a window to wait for you? Answer it there.** In auto mode, Claude Code usually doesn't let a post take back something you typed. The window then goes to the top of the page, and you decide in the window.
+- **Going away for a while?** Once a post has reached a window, it stops at its next push or delete and waits for your yes, unless you started that turn by typing. If a window has to get on without you, tell it to run `perch leave` before the first post comes in.
 - **If you already have a program called `perch`,** that one comes first, and Perch can't work in your windows. Each window tells you when it starts, and where that program is. Rename it or take it off your PATH, and open a new window.
 - **Claude Code has a list of its own,** `claude agents`, for background sessions. Perch is for the windows you keep open, and gives them somewhere to talk.
 
