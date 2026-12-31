@@ -76,7 +76,7 @@ class Refused(Exception):
 
 class Store:
     def __init__(self, path: Path | str, now: Callable[[], float] = time.time) -> None:
-        self._now = now
+        self.now = now
         self._lock = threading.RLock()
         self._last_batch: dict[int, int] = {}
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
@@ -137,7 +137,7 @@ class Store:
                     "INSERT INTO windows"
                     " (pid, session, folder, title, name, emoji, state, state_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, 'idle', ?)",
-                    *(pid, session, folder, title, name, self._free_emoji(), self._now()),
+                    *(pid, session, folder, title, name, self._free_emoji(), self.now()),
                 ).lastrowid
             else:
                 win = row["id"]
@@ -161,7 +161,7 @@ class Store:
 
     def set_state(self, pid: int, state: str, at: float | None = None) -> None:
         """Reports can arrive out of order, so an older one is ignored."""
-        at = self._now() if at is None else at
+        at = self.now() if at is None else at
         with self._change():
             row = self._row(pid)
             if row and at >= row["state_at"] and state != row["state"]:
@@ -236,7 +236,7 @@ class Store:
                 step is not None and total is not None and step > total
             ):
                 raise Refused("The step has to be between 0 and the number of steps.")
-            self._set(row, **new, card_at=self._now())
+            self._set(row, **new, card_at=self.now())
 
     # posts
 
@@ -256,7 +256,7 @@ class Store:
             named = bool(targets) and (sender is not None or self._names_a_window(text))
             post = self._run(
                 "INSERT INTO posts (at, win, name, emoji, text) VALUES (?, ?, ?, ?, ?)",
-                self._now(),
+                self.now(),
                 *((sender["id"], sender["name"], sender["emoji"]) if sender else (None,) * 3),
                 text,
             ).lastrowid
@@ -310,8 +310,8 @@ class Store:
                 if "always" not in reasons:
                     if "limited" not in reasons or not self._may_wake(row):
                         return []
-                    self._run("INSERT INTO wakes VALUES (?, ?)", batch, self._now())
-                self._set(row, state="working", state_at=self._now())
+                    self._run("INSERT INTO wakes VALUES (?, ?)", batch, self.now())
+                self._set(row, state="working", state_at=self.now())
             self._run(
                 "UPDATE deliveries SET state = 'given', batch = ?"
                 " WHERE win = ? AND state = 'waiting'",
@@ -336,7 +336,7 @@ class Store:
             _no_secrets(text)
         if secret:
             text = f"(Not shown: it looks like it contains {secret}.)"
-        at = self._now() if at is None else at
+        at = self.now() if at is None else at
         with self._change():
             row = self._here(pid) if kind == "ask" else self._row(pid)
             if row is None or row["away"]:
@@ -356,7 +356,7 @@ class Store:
             )
 
     def clear_asks(self, pid: int, kinds: Iterable[str], at: float | None = None) -> None:
-        at = self._now() if at is None else at
+        at = self.now() if at is None else at
         with self._change():
             row = self._row(pid)
             if row is None:
@@ -516,7 +516,7 @@ class Store:
 
     def _close(self, row: Row) -> None:
         self._quit_talks(row)
-        self._set(row, closed_at=self._now(), state="idle")
+        self._set(row, closed_at=self.now(), state="idle")
 
     def _quit_talks(self, row: Row) -> None:
         for ask in self._all(
@@ -538,9 +538,7 @@ class Store:
         if row is None:
             return None
         name, emoji = self._free_name(row["name"]), self._free_emoji(row["emoji"])
-        self._set(
-            row, pid=pid, closed_at=None, told=0, name=name, emoji=emoji, state_at=self._now()
-        )
+        self._set(row, pid=pid, closed_at=None, told=0, name=name, emoji=emoji, state_at=self.now())
         self._run(
             "UPDATE deliveries SET state = 'waiting' WHERE win = ? AND state = 'missed'", row["id"]
         )
@@ -579,7 +577,7 @@ class Store:
 
     def _may_wake(self, row: Row | None = None) -> bool:
         """Whether a window's post may wake another one. Says so on the page when it may not."""
-        hour_ago = self._now() - 3600
+        hour_ago = self.now() - 3600
         used = self._one("SELECT count(*) FROM wakes WHERE at > ?", hour_ago)[0]
         if used < WAKES_PER_HOUR:
             self._clear("kind = 'wakes'")
@@ -589,7 +587,7 @@ class Store:
                 f"Windows woke each other {WAKES_PER_HOUR} times in the last hour. "
                 f"For now their posts wait for a window's next turn, starting with @{row['name']}."
             )
-            self._run("INSERT INTO asks (kind, text, at) VALUES ('wakes', ?, ?)", text, self._now())
+            self._run("INSERT INTO asks (kind, text, at) VALUES ('wakes', ?, ?)", text, self.now())
         return False
 
     def _pair_is_paused(self, sender: Row, target: Row) -> bool:
@@ -611,7 +609,7 @@ class Store:
             "SELECT count(*) FROM posts p JOIN deliveries d ON d.post = p.id"
             " WHERE p.id > ? AND p.at > ?"
             " AND ((p.win = ? AND d.win = ?) OR (p.win = ? AND d.win = ?))",
-            *(max(after, owner or 0), self._now() - PAIR_SECONDS, a, b, b, a),
+            *(max(after, owner or 0), self.now() - PAIR_SECONDS, a, b, b, a),
         )[0]
         if count < PAIR_POSTS:
             return False
@@ -621,7 +619,7 @@ class Store:
         )
         self._run(
             "INSERT INTO asks (win, other, kind, text, at) VALUES (?, ?, 'runaway', ?, ?)",
-            *(a, b, text, self._now()),
+            *(a, b, text, self.now()),
         )
         return True
 
@@ -655,7 +653,7 @@ class Store:
         card = {"id": row["id"], "name": row["name"], "emoji": row["emoji"], "state": state}
         if row["private"]:
             return {**card, "private": True}
-        quiet = self._now() - max(row["card_at"], row["state_at"])
+        quiet = self.now() - max(row["card_at"], row["state_at"])
         stale = row["state"] == "working" and quiet >= STALE_AFTER
         fields = ("folder", "job", "step", "total", "done", "next")
         return {

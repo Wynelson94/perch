@@ -1,0 +1,324 @@
+"""The store plus what is only true right now: waiting helpers, open pages, one-time codes.
+
+Methods named after a window's action take its process number first. The server calls them.
+"""
+
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, Callable
+
+from . import __version__, rules, system
+from .home import home
+from .store import Refused, Store
+
+HOLD = 25.0  # how long a helper's call waits for a post
+HELPER_GONE = 40.0  # no call for this long: nobody is listening
+CODE_LIFE = 60.0
+
+Reply = dict[str, Any]
+
+
+class Feed:
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.closing = False
+        self._changed = threading.Condition()
+        self._rev = 0
+        self._helpers: dict[int, tuple[float, float]] = {}  # window: helper's start, last call
+        self._ended: set[int] = set()
+        self._codes: dict[str, float] = {}
+        self._pages = 0
+        self._last_life = time.monotonic()
+
+    # changes
+
+    def _touch(self) -> None:
+        with self._changed:
+            self._rev += 1
+            self._changed.notify_all()
+
+    def close(self) -> None:
+        self.closing = True
+        self._touch()
+
+    def next_change(self, seen: int, wait: float) -> int:
+        with self._changed:
+            self._changed.wait_for(lambda: self._rev != seen or self.closing, wait)
+            return self._rev
+
+    # what hooks report
+
+    def start(self, pid: int, session: str, cwd: str, title: str | None, source: str) -> Reply:
+        self._ended.discard(pid)
+        window = self.store.start(pid, session, cwd, title, source)
+        self._touch()
+        if window["left"]:
+            return {}
+        self.store.set_told(pid)
+        reply = {"rules": self._rules(window)}
+        if not self._pages:
+            reply["note"] = (
+                f"Perch: this window is @{window['name']} {window['emoji']}. "
+                "To see the page, type ! perch open"
+            )
+        return reply
+
+    def turn(
+        self, pid: int, session: str, title: str | None, cwd: str = "", at: float | None = None
+    ) -> Reply:
+        """A prompt was sent. Rules and posts go back only if nothing else delivers them."""
+        window = self.store.window(pid) or self.store.start(pid, session, cwd, title, "listen")
+        if window["left"]:
+            return {}
+        self.store.retitle(pid, title)
+        self.store.set_state(pid, "working", at)
+        reply: Reply = {}
+        if not window["told"]:
+            reply["rules"] = self._rules(self.store.window(pid) or window)
+            self.store.set_told(pid)
+        lines = [] if self._listening(pid) else self.store.take(pid)
+        if lines:
+            reply["lines"] = lines
+        self._touch()
+        return reply
+
+    def asks(self, pid: int, kind: str, text: str, at: float | None = None) -> Reply:
+        self.store.ask(pid, kind, text, at)
+        self._touch()
+        return {}
+
+    def moved(self, pid: int, kinds: list[str], at: float | None = None) -> Reply:
+        self.store.clear_asks(pid, kinds, at)
+        self._touch()
+        return {}
+
+    def rest(self, pid: int, at: float | None = None) -> Reply:
+        self.store.set_state(pid, "idle", at)
+        return self.moved(pid, ["box", "plan", "permission"], at)
+
+    def end(self, pid: int) -> Reply:
+        self._ended.add(pid)
+        self.store.end(pid)
+        self._touch()
+        return {}
+
+    # the helper
+
+    def listen(
+        self,
+        pid: int,
+        session: str,
+        cwd: str,
+        started: float,
+        wait: float = HOLD,
+        gone: Callable[[], bool] = lambda: False,
+    ) -> Reply:
+        """Wait for posts. A window can briefly have two helpers, after /reload-plugins; only the
+        newer one gets them."""
+        if started < self._helpers.get(pid, (0.0, 0.0))[0]:
+            return {"quiet": True}
+        self._helpers[pid] = (started, time.monotonic())
+        self._touch()
+        if pid not in self._ended and self.store.window(pid) is None:
+            self.store.start(pid, session, cwd, None, "listen")
+        end = time.monotonic() + wait
+        with self._changed:
+            while not self.closing:
+                if self._helpers[pid][0] != started:
+                    return {"quiet": True}
+                lines = [] if gone() else self.store.take(pid)
+                if lines:
+                    self._touch()
+                    return {"lines": lines}
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                self._changed.wait(left)
+            self._helpers[pid] = (started, time.monotonic())
+        return {}
+
+    def give_back(self, pid: int) -> None:
+        self.store.give_back(pid)
+
+    def _listening(self, pid: int) -> bool:
+        return time.monotonic() - self._helpers.get(pid, (0.0, -1e9))[1] < HELPER_GONE
+
+    # what windows run
+
+    def post(self, pid: int, text: str) -> Reply:
+        got = self.store.post(pid, text)
+        self._touch()
+        to = f" to {', '.join('@' + name for name in got['to'])}" if got["to"] else ""
+        said = f"Posted (#{got['id']}){to}."
+        if got["held"]:
+            said += (
+                f" Delivery to {', '.join('@' + name for name in got['held'])} is on hold: "
+                f"that's a lot of posts in a short time. {self._owner} can let you go on."
+            )
+        return {"text": said}
+
+    def card(self, pid: int, **fields: Any) -> Reply:
+        self.store.set_card(pid, **fields)
+        self._touch()
+        return {"text": "Card updated."}
+
+    def ask(self, pid: int, text: str = "", done: bool = False) -> Reply:
+        if done:
+            self.store.clear_asks(pid, ["ask"])
+        else:
+            self.store.ask(pid, "ask", text)
+        self._touch()
+        return {
+            "text": "Cleared." if done else f"{self._owner} can see that this window is waiting."
+        }
+
+    def react(self, pid: int, post: int, emoji: str) -> Reply:
+        self.store.react(pid, post, emoji)
+        self._touch()
+        return {"text": "Done."}
+
+    def name(self, pid: int, name: str, emoji: str | None = None) -> Reply:
+        window = self.store.rename(pid, name, emoji)
+        self._touch()
+        return {"text": f"This window is now @{window['name']} {window['emoji']}."}
+
+    def private(self, pid: int, on: bool) -> Reply:
+        window = self.store.window(pid)
+        if window is None:
+            raise Refused("This window isn't on the feed. `perch join` puts it there.")
+        self.store.set_private(window["id"], on)
+        self._touch()
+        return {"text": "Only this window's name and state show now." if on else "Not private."}
+
+    def leave(self, pid: int) -> Reply:
+        self.store.set_left(pid, True)
+        self._touch()
+        return {"text": "This window is off the feed. `perch join` brings it back."}
+
+    def join(self, pid: int, session: str, cwd: str) -> Reply:
+        if self.store.window(pid) is None:
+            self.store.start(pid, session, cwd, None, "listen")
+        self.store.set_left(pid, False)
+        self.store.set_told(pid)
+        self._touch()
+        window = self.store.window(pid)
+        return {"text": self._rules(window) if window else ""}
+
+    def read(self, pid: int | None = None, query: str = "", limit: int = 20) -> Reply:
+        shown = self.store.snapshot()
+        me = self.store.window(pid) if pid else None
+        out = ["Here now:"]
+        for w in shown["windows"]:
+            job = f": {w['job']}" if w.get("job") else ""
+            step = f" (step {w['step']} of {w['total']})" if w.get("step") and w["total"] else ""
+            mine = ", this window" if me and me["id"] == w["id"] else ""
+            state = {"waiting": f"waiting on {self._owner}"}.get(w["state"], w["state"])
+            out.append(f"@{w['name']} {w['emoji']} {state}{mine}{job}{step}")
+        out += ["", "Latest posts, newest first:"]
+        for p in self.store.posts(query, limit=limit):
+            who = f"{p['name']}, on the page" if p["owner"] else f"@{p['name']} {p['emoji']}"
+            liked = "".join(f" [{r['emoji']} {r['count']}]" for r in p["reactions"])
+            out.append(f"#{p['id']} {who}, {self._ago(p['at'])}: {p['text']}{liked}")
+        return {"text": "\n".join(out)}
+
+    def status(self) -> Reply:
+        windows = len(self.store.snapshot()["windows"])
+        return {"version": __version__, "windows": windows, "pages": self._pages}
+
+    # the page
+
+    def code(self) -> Reply:
+        """A code for the page's address. It works once, for a minute."""
+        now = time.monotonic()
+        self._codes = {c: end for c, end in self._codes.items() if end > now}
+        code = secrets.token_urlsafe(24)
+        self._codes[code] = now + CODE_LIFE
+        return {"code": code}
+
+    def enter(self, code: str) -> bool:
+        return time.monotonic() < self._codes.pop(code, 0.0)
+
+    @contextmanager
+    def page(self) -> Iterator[None]:
+        with self._changed:
+            self._pages += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._pages -= 1
+                self._last_life = time.monotonic()
+
+    def state(self) -> Reply:
+        return {**self.store.snapshot(), "now": self.store.now(), "version": __version__}
+
+    def page_post(self, text: str) -> Reply:
+        got = self.store.post(None, text)
+        self._touch()
+        return got
+
+    def page_react(self, post: int, emoji: str) -> Reply:
+        self.store.react(None, post, emoji)
+        self._touch()
+        return {}
+
+    def page_clear(self, id: int) -> Reply:
+        self.store.clear_ask(id)
+        self._touch()
+        return {}
+
+    def page_allow(self, id: int) -> Reply:
+        self.store.allow_pair(id)
+        self._touch()
+        return {}
+
+    def page_private(self, id: int, on: bool) -> Reply:
+        self.store.set_private(id, on)
+        self._touch()
+        return {}
+
+    def page_owner(self, name: str) -> Reply:
+        self.store.owner = name
+        self._touch()
+        return {}
+
+    # looking after itself
+
+    def sweep(self) -> None:
+        """Close windows whose process is gone, and forget what they left behind."""
+        for pid in self.store.open_pids():
+            if not system.alive(pid):
+                self.end(pid)
+        for file in (home() / "run").glob("*.*"):
+            pid = int(file.stem) if file.stem.isdigit() else 0
+            if not system.alive(pid):
+                file.unlink(missing_ok=True)
+        for pid in [p for p in self._helpers if not system.alive(p)]:
+            self._helpers.pop(pid, None)
+            self._ended.discard(pid)
+        if self._pages or self.store.open_pids():
+            self._last_life = time.monotonic()
+
+    def alone_for(self) -> float:
+        """Seconds since the last open window or page."""
+        return 0.0 if self._pages else time.monotonic() - self._last_life
+
+    @property
+    def _owner(self) -> str:
+        return self.store.owner or "The owner"
+
+    def _rules(self, window: dict[str, Any]) -> str:
+        return rules.text(self.store.owner, window["name"], window["emoji"])
+
+    def _ago(self, at: float) -> str:
+        minutes = int((self.store.now() - at) // 60)
+        if minutes < 1:
+            return "just now"
+        if minutes < 60:
+            return f"{minutes} min ago"
+        return f"{minutes // 60} h ago" if minutes < 1440 else f"{minutes // 1440} days ago"

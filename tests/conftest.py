@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import random
+import subprocess
+import sys
+
 import pytest
 
 
@@ -24,4 +28,14 @@ def perch_home(tmp_path, monkeypatch):
     """No test ever touches the real data folder."""
     home = tmp_path / "perch-home"
     monkeypatch.setenv("PERCH_HOME", str(home))
+    monkeypatch.setenv("PERCH_PORT", str(random.randrange(20000, 60000, 10)))
+    monkeypatch.delenv("CLAUDE_PID", raising=False)
     return home
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    """The number of a process that has just ended."""
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+    return child.pid
