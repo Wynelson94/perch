@@ -92,6 +92,13 @@ def test_a_new_rename_title_renames_the_window_once(store):
 # one card per window
 
 
+def test_a_helper_that_is_faster_than_the_hook_does_not_make_two_windows(store):
+    first = store.start(1, "talk-a", "/work/a", None, "listen")
+    second = store.start(1, "talk-a", "/work/a", None, "startup")
+    assert (second["id"], second["name"]) == (first["id"], first["name"])
+    assert store.window(1)["hooks"]
+
+
 @pytest.mark.parametrize("source", ["clear", "compact", "fork", "listen"])
 def test_the_same_window_keeps_its_card(store, source):
     first = add(store, 1, "docs")

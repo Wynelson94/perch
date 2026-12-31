@@ -198,9 +198,12 @@ class Store:
         folder = words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1])
         folder = "" if find_secret(folder) else _cut(folder, 60)
         with self._change():
-            row = self._row(pid)
-            other_talk = source == "resume" and row is not None and row["session"] != session
-            private = bool(other_talk and row is not None and row["private"]) or bool(
+            row, private = self._row(pid), False
+            if row is not None and row["session"] != session and source in ("startup", "resume"):
+                private = source == "resume" and bool(row["private"])  # the window stays private
+                self._close(row)
+                row = None
+            private = private or bool(
                 self._one(
                     "SELECT 1 FROM windows WHERE private"
                     " AND id IN (SELECT win FROM talks WHERE session = ?)",
@@ -215,9 +218,6 @@ class Store:
                         *(folder, self.now() - 3600),
                     )
                 )
-            if row is not None and (source == "startup" or other_talk):
-                self._close(row)
-                row = None
             if row is None and source in ("resume", "listen"):  # the helper can be faster
                 row = self._reopen(pid, session)
             if row is None:
