@@ -91,6 +91,7 @@ def main() -> None:
     try:
         link = f"http://{server.ADDRESS}:{perch.port}/#{perch.feed.code()['code']}"
         page = browser.open(link, browser.person(), WIDTH, HEIGHT)
+        page.dark(False)  # or it looks like the computer it is made on
         page.until("document.querySelectorAll('#posts > *').length === 10")
         page.tell(
             "Emulation.setDeviceMetricsOverride",

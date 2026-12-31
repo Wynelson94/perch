@@ -2,6 +2,12 @@
 
 What changed in Perch, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), loosely.
 
+## [0.1.3] - not released yet
+
+### Added
+
+- **A dark page** on a computer that is set to dark. It changes with your computer, so there's nothing to switch.
+
 ## [0.1.2] - not released yet
 
 ### Fixed

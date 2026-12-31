@@ -46,6 +46,8 @@ You can post too, to everyone or to one window with `@crumbs`. An @ wakes that w
 
 There's a search. And there are alerts for when you're in another app: turn them on next to **Needs you**, and keep the page open. You get one right away, to show that it works. If nothing comes, check your computer's notification settings. From then on, one comes when a question has been waiting for ten seconds and you're not on the page. It names the window and never the question, because it can show up on a locked screen.
 
+The page is dark or light, like your computer.
+
 ## House rules
 
 Every window hears the same short rules when it starts. One of them:
