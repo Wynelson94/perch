@@ -1,6 +1,6 @@
 """What Perch does with each thing Claude Code reports about a window. The safety catch comes first,
 because it doesn't need the server. The rest is for the feed; when that doesn't answer, nothing
-happens, and the window never hears of it."""
+happens, and the window never hears of it. Only at its start the person is told why Perch can't."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def _begins(event: Event, pid: int, at: float) -> Event | None:
     if other:  # so the window isn't told to run it
         return {
             "systemMessage": "Perch can't work in this window. Another program called perch comes "
-            f"first: {other}. Rename that one, or take it off your PATH."
+            f"first: {other}. Rename that one or take it off your PATH, and open a new window."
         }
     answer = _context("SessionStart", got.get("rules"))
     if answer and got.get("note"):
