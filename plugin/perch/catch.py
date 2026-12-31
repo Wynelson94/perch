@@ -24,6 +24,8 @@ SENDS = "sends something out"
 DATABASE = "changes a database"
 HANDED = "runs commands that come from another program"
 CONNECTOR = "sends or changes something through a connector"
+TURNS_OFF = "turns a computer off or restarts it"
+UNASKED = "starts an agent that asks nobody"
 UNREADABLE = "is a command that Perch can't read"
 
 
@@ -96,13 +98,15 @@ def answer(event: dict[str, Any]) -> dict[str, Any] | None:
 # Words that only look, for connectors and for programs that work somewhere else.
 _LOOKS = set(
     """get list ls search find read fetch view show status info describe inspect check count query
-    diff cat head stat du tail top log tabs explain wait version help whoami login logout auth
+    diff cat head stat du tail top log tabs explain wait version help whoami login logout
     completion validate lint""".split()
 )
 _ACTS = set(
     """send delete merge remove create update post publish share invite upload execute apply deploy
     push add edit reply comment submit forward trash archive transition approve cancel pay buy order
-    book transfer save schedule respond pause restore reset write insert run""".split()
+    book transfer save schedule respond pause restore reset write insert run modify
+    fork permissions promote rollback finalize trigger terminate destroy disable revoke grant
+    purge""".split()
 )
 
 
@@ -115,9 +119,14 @@ def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -
     if tool.startswith("mcp__"):
         said = re.findall("[A-Z]?[a-z]+|[A-Z]+", tool.split("__", 2)[-1])
         said = [word.lower() for word in said]
-        if _ACTS & set(said) and said[0] not in _LOOKS:
-            return CONNECTOR
-        return DATABASE if _SQL.search(str(given.get("sql"))) else None
+        asks = "sql" in said or said[:2] in (["run", "query"], ["execute", "query"])
+        sql = given.get("sql") or (asks and given.get("query"))
+        if sql:
+            return DATABASE if _SQL.search(str(sql)) else None
+        acts = {*said} & ({"batch"} if said == ["batch"] else _ACTS)
+        if said[:2] == ["execute", "read"] or (acts == {"run"} and _TRIES & {*said}):
+            return None
+        return CONNECTOR if acts and said[0] not in _LOOKS else None
     if tool in ("Artifact", "CodeHost", "RemoteTrigger", "ShareOnboardingGuide"):
         return None if given.get("action") in ("list", "get") else PUBLISHES
     if tool == "ExitWorktree" and given.get("discard_changes"):
@@ -125,6 +134,7 @@ def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -
     return None
 
 
+_TRIES = {"test", "tests", "build", "sim"}  # as in run_tests
 TEMPORARY = ("/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders")
 _GENERATED = set(
     """node_modules dist build out target coverage htmlcov __pycache__ .venv venv .next .nuxt
@@ -133,41 +143,57 @@ _GENERATED = set(
     test-results""".split()
 )
 _DELETE = set(
-    """rm rmdir unlink shred srm trash del erase rd ri remove-item clear-content clc
-    clear-recyclebin rimraf""".split()
+    """rm grm rmdir unlink shred srm trash del erase rd ri remove-item clear-content clc
+    clear-recyclebin rimraf del-cli""".split()
 )
 # These run the program that comes after them, or a script with a name that can say what it does.
 _RUN_ANOTHER = set(
     """sudo doas env command builtin exec nohup time nice ionice timeout gtimeout caffeinate xargs
     gxargs parallel stdbuf setsid watch arch noglob nocorrect unbuffer xcrun wsl tmux npx bunx uv
     uvx pipx npm pnpm yarn bun cross-env dotenv concurrently nodemon python node ruby perl php
+    tsx ts-node zx deno shx busybox sshpass su screen script nix nix-shell adb
     start-process saps start""".split()
 )
 _BETWEEN = re.compile(
-    r"run|exec|dlx|x|run-script|tool|\w+=.*|[\d.]+[smhd]?|send-keys|new-(session|window)", re.S
+    r"run|exec|dlx|x|run-script|tool|shell|develop|\w+=.*|[\d.]+[smhd]?|send-keys"
+    r"|new-(session|window)",
+    re.S,
 )
-_CODE = ("python", "node", "ruby", "perl", "php")
+_CODE = ("python", "node", "ruby", "perl", "php", "tsx", "ts-node", "bun", "deno")
 _FOR_EACH = set("-exec -execdir -ok -okdir -x -X --exec --exec-batch".split())  # find and fd
 _MOVE = {"cd", "pushd", "popd", "set-location", "sl"}
 _TAKES_IN = {"eval", "iex", "invoke-expression", "source", "."}
 _SHELLS = set("sh bash zsh dash ksh ash fish pwsh powershell cmd".split())
-_SEND = set("scp sftp ftp ssh-copy-id mail mailx sendmail mutt msmtp send-mailmessage".split())
+_SEND = set(
+    """scp sftp ftp ssh-copy-id mail mailx sendmail mutt msmtp send-mailmessage
+    telegram-send""".split()
+)
 _DATABASES = set(
-    "psql mysql mariadb sqlite duckdb mongo mongosh sqlcmd clickhouse-client snowsql cqlsh".split()
+    """psql mysql mariadb sqlite duckdb mongo mongosh sqlcmd invoke-sqlcmd clickhouse-client snowsql
+    cqlsh""".split()
 )
 _WEB = set("invoke-restmethod irm invoke-webrequest iwr".split())
 _CONTAINERS = ("docker", "podman", "docker-compose", "podman-compose")
 _PACKAGES = set("brew apt apt-get dnf yum pacman pip conda choco scoop winget".split())
+_AGENTS = set("claude claude-code codex gemini copilot".split())
 _ALWAYS = {
-    **dict.fromkeys(("dropdb", "pg_restore", "mongorestore"), DATABASE),
-    **dict.fromkeys(
-        "gh-pages surge ngrok cloudflared localtunnel altool ansible-playbook dist-tag".split(),
-        PUBLISHES,
-    ),
+    program: what
+    for what, programs in (
+        (DATABASE, "dropdb dropuser pg_restore mongorestore"),
+        (DELETES, "wipefs clear-disk format-volume"),
+        (CHANGES, "ansible"),
+        (TURNS_OFF, "shutdown reboot halt poweroff restart-computer stop-computer"),
+        (
+            PUBLISHES,
+            """gh-pages surge ngrok cloudflared localtunnel lt altool ansible-playbook np dist-tag
+            deprecate""",
+        ),
+    )
+    for program in programs.split()
 }
 
 # Programs that work somewhere else, and more words with which they only look or stay here. The
-# first word that is known decides; without one it asks.
+# first word that is known decides; without one it asks. `account:set` stands for the first two.
 _ELSEWHERE = {
     program: (what, set(looks.split()))
     for programs, what, looks in (
@@ -179,15 +205,22 @@ _ELSEWHERE = {
             """mget keys scan ping ttl pttl type hget hgetall hkeys hlen lrange llen smembers scard
             zrange zcard dbsize exists monitor""",
         ),
-        ("aws", CHANGES, "configure assume filter scan presign lookup simulate estimate decode"),
-        ("az", CHANGES, "account bicep download exists configure"),
-        ("gcloud", CHANGES, "config components topic init"),
-        ("bq gsutil eksctl sentry-cli doppler cdk sst", CHANGES, "hash utils setup synth doctor"),
+        ("mysqladmin", DATABASE, "ping processlist extended-status variables"),
+        ("aws", CHANGES, "configure scan presign eks:update-kubeconfig logs:start-query"),
+        ("az", CHANGES, "account:set config:set bicep download exists configure"),
+        ("gcloud", CHANGES, "auth config components topic init"),
+        (
+            "bq gsutil eksctl sentry-cli sentry doppler cdk sst",
+            CHANGES,
+            "hash utils setup synth doctor",
+        ),
+        ("oci scw hcloud linode-cli", CHANGES, ""),
+        ("nomad kamal", CHANGES, "plan logs details config audit"),
         (
             "kubectl oc",
             CHANGES,
             """logs config api-resources api-versions cluster-info port-forward proxy kustomize
-            events project projects""",
+            events project projects history can-i""",
         ),
         ("helm", CHANGES, "template env dependency package repo pull create verify history"),
         (
@@ -196,29 +229,53 @@ _ELSEWHERE = {
             "plan preview init fmt output graph providers console pull select config about logs",
         ),
         ("heroku", CHANGES, "apps ps config logs releases addons domains certs pipelines local"),
-        ("fly flyctl railway doctl eb amplify", CHANGES, "logs releases proxy link pull health"),
-        ("netlify wrangler shopify eas", CHANGES, "dev build:list logs link types watch init pull"),
+        (
+            "fly flyctl railway doctl eb amplify",
+            CHANGES,
+            "auth logs releases proxy link pull health",
+        ),
+        ("netlify wrangler shopify", CHANGES, "dev build logs link types watch init pull"),
+        ("eas", CHANGES, "init pull"),
         ("sls serverless", CHANGES, "print package offline logs"),
         ("firebase", CHANGES, "serve use target init emulators:start emulators:exec"),
-        ("supabase", CHANGES, "start stop init link gen services new serve dump pull"),
-        ("gh glab", CHANGES, "checks checkout clone watch download browse config alias logs trace"),
+        ("supabase", CHANGES, "start stop init link gen services new serve dump pull test"),
+        (
+            "gh glab",
+            CHANGES,
+            """auth checks checkout clone watch download browse config alias logs trace item-list
+            field-list""",
+        ),
         ("stripe vault", CHANGES, "listen samples trigger retrieve logs print lookup"),
         ("rclone", CHANGES, "lsd lsl lsf lsjson size listremotes about tree config"),
     )
     for program in programs.split()
 }
-_DEPTH = {"gcloud": 5, "az": 4, "doctl": 3, "wrangler": 3}  # words before the one that decides: 2
-_WITH_A_DASH = ("aws", "az", "gcloud")  # they say describe-instances; for others it's a name
-_VERBS = set("get list describe show check print search".split())
+# How many of the first words can decide. For the others it's two.
+_DEPTH = {"gcloud": 5, "az": 4, "oci": 4, "doctl": 3, "wrangler": 3, "scw": 3}
+# These begin with a service, and say describe-instances. For others that's a name.
+_SERVICES = ("aws", "az", "gcloud")
+_VERBS = set(
+    """get list describe show check print search filter assume lookup simulate estimate decode
+    validate test head""".split()
+)
 # The other words that change something. After one of these an argument can't look like looking.
 _ACTS_THERE = (_ACTS - {"run"}) | set(
-    """rm mv put set unset destroy terminate restart reboot stop start rollback patch replace undo
-    import taint install upgrade uninstall down up rename enable disable invoke promote ssh
-    scp""".split()
+    """rm mv put set unset restart reboot stop start patch replace undo import taint install upgrade
+    uninstall down up rename enable invoke ssh scp""".split()
 )
 # Any other program sends something out when it is told to with one of these.
-_OUT = set("deploy redeploy publish unpublish release promote push upload submit gh-deploy".split())
+_OUT = set(
+    """deploy redeploy publish unpublish release promote push upload submit gh-deploy yank
+    funnel""".split()
+)
 _OUT_TOO = {"--push", "--deploy", "--upload"}  # as in docker build --push
+_DELETING_WORD = re.compile(
+    r"(delete|destroy|erase)(?![drs/\\])"
+)  # also eraseDisk, but not deleted
+_DELETING_OPTION = re.compile("--delete(-(secret-)?keys?)?")
+_SWITCHES_ANYWAY = {"--discard-changes", "--force-create"}  # git switch
+_A_DISK = re.compile("of=/dev/(?!null|std)")
+_ASKS_NOBODY = re.compile("--dangerously-.*|--yolo|--allow-all-tools|(.*=)?bypassPermissions")
 _MAKE = set("make gmake just task rake gradle gradlew mvn mvnw nx turbo".split())
 # But not these: such a word is a file, a text or a test for them. The first ones only look.
 _READERS = set(
@@ -232,21 +289,32 @@ _TOOLS = _READERS | set(
     gzip set unset function return select trap read kill pytest jest vitest mocha playwright cypress
     rspec phpunit eslint prettier biome ruff black mypy tsc shellcheck pdb""".split()
 )
-_LOCAL_TASK = re.compile(r"(test|lint|check|verify)([-:_]|$)|build([-:_]release)?$")
+_LOCAL_TASK = re.compile(  # but test-and-deploy is more than a test
+    r"(?!.*[-:_]and[-:_])(test|lint|check|verify)([-:_]|$)|build([-:_]release)?$"
+)
 
-_PUBLISHING = re.compile(  # in the name of a script or a task
+# In the name of a script or a task. But release-notes doesn't release anything.
+_ABOUT_IT = "notes|check|test|spec|dry|json|md"
+_PUBLISHING = re.compile(
     r"(^|[-:._])(deploy|(un)?publish|release|promote|push|upload|submit)"
-    r"(?![a-z]|ToMavenLocal|[-:_.](notes|check|test|json|md))"
+    rf"(?![a-z]|ToMavenLocal|[-:_.]({_ABOUT_IT}))"
+)
+_DELETING = re.compile(
+    r"(^|[-:._])(destroy|delete|drop|wipe|tear-?down)"
+    rf"(?![a-z]|[-:_.]({_ABOUT_IT}|cache|build|logs))"
 )
 _FRAMEWORK = re.compile(
-    r"\b(db|database|schema|ecto|migrat\w*)[ .:_-](drop|reset|push|wipe|fresh|refresh|rollback|undo"
-    r"|revert|down|deploy|flush)\b|\bmanage\.py flush|\balembic downgrade|\bflyway clean"
+    r"\b(db|database|schema|ecto|migrat\w*)[ .:_-](drop|reset|push|wipe|clean|fresh|refresh|undo"
+    r"|rollback|revert|down|downgrade|deploy|execute|flush)\b|\b(drop|reset|wipe)[:_-](db|database)\b"
+    r"|\bmanage\.py (flush|migrate .* zero)|\balembic downgrade|\bflyway clean"
+    r"|^(dbmate|goose) .*\b(drop|down|reset|rollback)\b"
 )
 _TRY_OUT = re.compile(r"--?dry-?run(=(?!none|false).*)?|--local")
 _FETCHES = re.compile(r"\b(curl|wget|irm|iwr|invoke-webrequest|invoke-restmethod)\b", re.I)
 _METHOD = re.compile(r"(::|\.)Delete\w*\s*\(", re.I)  # in PowerShell, of a file or a folder
 _SQL = re.compile(  # also dropDatabase and deleteMany, but not updated_at
-    r"(?i:\b(drop|delete|truncate|update|alter|insert|grant|revoke))(?![a-z_])"
+    r"(?i:\b(drop|delete|truncate|update|alter|insert|grant|revoke|remove))(?![a-z_])"
+    r"|(?i:\breplace\s+into\b)|\b(find(One)?And|replaceOne|bulkWrite)"
 )
 _LOCAL = re.compile(
     r"((https?://)?(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:(\d+|\$\w+|\$\{\w+\}))?|:\d+)"
@@ -348,7 +416,8 @@ class _Check:
             return self.takes_in(args, command, cwd)
         if name == "ssh":
             return self.ssh(args, command)
-        if args[-1:] in (["--help"], ["--version"]) or args == ["-h"]:
+        helps = args[-1:] in (["--help"], ["--version"]) or args == ["-h"]
+        if helps and not name.endswith(".sh"):  # many scripts go ahead anyway
             return None
         if name in _DELETE:
             return self.deletes(args, cwd)
@@ -373,9 +442,7 @@ class _Check:
         if name in _SEND:
             return None if name == "scp" and _comes_here(args) else SENDS
         if name in _DATABASES:
-            text = re.sub("'[^']*'", "", " ".join([*args, command.stdin or ""]))
-            unseen = command.fed or any(word.startswith(("-f", "--file")) for word in args)
-            return DATABASE if unseen or _SQL.search(text) else None
+            return _sql(args, command)
         if name == "osascript":
             text = " ".join([*args, command.stdin or ""])
             sends = re.search(r"\b(send|keystroke|click)\b", text, re.I)
@@ -393,30 +460,51 @@ class _Check:
             return None
         if name in _ALWAYS:
             return _ALWAYS[name]
+        if self.shell == "PowerShell":
+            if re.match("remove-(?!variable|module|job|ps|alias|event)", name):
+                return DELETES
+            if re.match("(?!get|select|(dis)?connect|test|find|set-azcontext)[a-z]+-(az|mg)", name):
+                return CHANGES
         path, options = _path(args), {*args}
-        said = {word.split(":")[-1] for word in (*_plain(args)[:1], *path[:2])}
+        first = (*_plain(args)[:1], *path[:2])
+        said = {re.split("[:.]", word.lstrip("/"))[-1] for word in first}
         volumes = "down" in said and options & {"-v", "--volumes"}
         if name in _CONTAINERS and (volumes or said & {"rm", "rmi", "prune"}):
             return DELETES
         if name in _PACKAGES and said & {"uninstall", "remove", "purge", "autoremove"}:
             return DELETES
+        a_disk = name.startswith(("mkfs", "newfs")) or any(map(_A_DISK.match, args))
+        all_jobs = name == "crontab" and "-r" in options
+        if a_disk or all_jobs or any(map(_DELETING_OPTION.fullmatch, args)):
+            return DELETES
+        if name in _AGENTS and any(map(_ASKS_NOBODY.fullmatch, args)):
+            return UNASKED
         if _OUT_TOO & options:
             return PUBLISHES
+        if name == "dotnet" and "publish" in said:  # into a folder, or where a profile says
+            return PUBLISHES if re.search("PublishProfile|Registry", " ".join(args)) else None
         if _FRAMEWORK.search(" ".join([name, *path[:3]])):
             return DATABASE
         tries_out = any(map(_TRY_OUT.fullmatch, args))
         if _PUBLISHING.search(name):  # npm keeps that option for itself when it runs a script
             honest = name in ("publish", "semantic-release")
             return None if tries_out and honest else PUBLISHES
-        if name in _MAKE and any(map(_PUBLISHING.search, _plain(args))):
+        tasks = [word for word in args if word[:1] != "-" or word[:8] == "--target"]
+        tasks = [word.split("=")[-1] for word in tasks] if name in _MAKE else []
+        if any(map(_PUBLISHING.search, tasks)):
             return PUBLISHES
+        if any(map(_DELETING.search, [name, *tasks])):
+            return DELETES
         if path and _LOCAL_TASK.match(path[0]):  # as in cargo test deploy
             return None
         what = self.inside(args, command, cwd)
         if what or tries_out:
             return what
-        deletes = any(re.match("(delete|destroy)(-|$)", word) for word in said)
-        return PUBLISHES if _OUT & said else DELETES if deletes else None
+        if _OUT & said:
+            return PUBLISHES
+        return (
+            SENDS if "send" in said else DELETES if any(map(_DELETING_WORD.match, said)) else None
+        )
 
     def inside(self, args: list[str], command: Command, cwd: str | None) -> str | None:
         """`docker exec web rm x`, `op run -- npm run deploy`: which of the words is the program
@@ -437,9 +525,13 @@ class _Check:
         every word that may be the program is tried."""
         if name == "command" and args[:1] in (["-v"], ["-V"]):
             return None
+        if args[:1] == ["--unregister"]:  # for wsl that's a whole Linux
+            return DELETES
         if name in _CODE:
-            if args[:1] and args[0] in ("-c", "-e", "-p", "-r", "--eval", "--print", "--check"):
-                return None  # code in another language, or no more than a look at it
+            if "$" in args[:2] and _FETCHES.search(self.text):
+                return HANDED  # as in python3 -c "$(curl ...)"
+            if _code(name, args):
+                return None
             if command.before in ("|", "|&") and not _plain(args):
                 return HANDED
         if args[:1] == ["rm"] and name in ("npm", "pnpm", "yarn", "bun"):
@@ -454,7 +546,8 @@ class _Check:
                     return what
             elif not _BETWEEN.fullmatch(word):
                 what = self.judge(args[i:], command, cwd)
-                if what or not after_option or args[i - 1] == "-m":  # as in python -m
+                text = _program(word) == "echo"  # is all that follows
+                if what or text or not after_option or args[i - 1] == "-m":  # as in python -m
                     return what
                 after_option = False
         return None
@@ -510,12 +603,17 @@ class _Check:
         self, name: str, args: list[str], command: Command, cwd: str | None
     ) -> str | None:
         what, own = _ELSEWHERE[name]
-        if not args:
-            return what if name == "vercel" else None
-        if any(map(_TRY_OUT.fullmatch, args)):
+        if not args:  # vercel deploys then, and redis-cli does what it reads
+            return what if name == "vercel" or command.fed or command.stdin else None
+        if _path(args)[:2] == ["db", "reset"]:  # also with --local, where the data is as gone
+            return DATABASE
+        if "--no-backup" in args:  # supabase stop
+            return DELETES
+        its_own = args[: args.index("--")] if "--" in args[:-1] else args
+        if any(map(_TRY_OUT.fullmatch, its_own)):
             return None
-        if "--" in args[:-1]:  # kubectl exec, doppler run
-            words = args[args.index("--") + 1 :]
+        if len(its_own) < len(args):  # kubectl exec, doppler run
+            words = args[len(its_own) + 1 :]
             there = CHANGES if name in ("kubectl", "oc") and not _only_looks(words) else None
             return self.judge(words, command, cwd) or there
         if {"cp", "copy", "sync", "rsync"} & {*_plain(args)} and _comes_here(args):
@@ -524,22 +622,27 @@ class _Check:
         path = _path(args) or [word[2:] for word in args if word[:2] == "--"]
         if path[:1] == ["api"]:
             return _api(args, command.stdin, self.text)
-        for word in path[: _DEPTH.get(name, 2)]:
-            last = word.split(":")[-1]  # as in config:set
-            verb = last.split("-")[0]
-            if {word, last} & (_LOOKS | own) or (name in _WITH_A_DASH and verb in _VERBS | own):
-                changes = word == "query" and _SQL.search(" ".join(args))
-                return DATABASE if changes else None
-            if verb in _ACTS_THERE:
+        if ":".join(path[:2]) in own:
+            return None
+        for i, word in enumerate(path[: _DEPTH.get(name, 2)]):
+            last = word.split(":")[-1].lower()  # as in config:set, or GET for redis
+            verb = last.replace("batch-", "").split("-")[0]
+            service = name in _SERVICES
+            if {word, last} & (_LOOKS | own) or (service and verb in _VERBS):
+                return _sql(args, command) if word == "query" else None
+            if verb in _ACTS_THERE and not (service and i == 0):  # as in aws transfer
                 break
         return PUBLISHES if (_OUT - {"push", "release"}) & {*path[:2]} else what
 
     def ssh(self, args: list[str], command: Command) -> str | None:
         """On another computer only what just looks goes without a yes."""
-        host = False
+        host = shares = False
         while args and (args[0][:1] == "-" or not host):
             host = host or args[0][:1] != "-"
+            shares = shares or bool(re.match("-[a-zA-Z]*R", args[0]))
             args = args[2 if re.fullmatch("-[bcDEeFIiJLlmOopQRSWw]", args[0]) else 1 :]
+        if shares:  # a server of this computer
+            return PUBLISHES
         if command.fed:
             return SENDS
         text = " ".join(args) or command.stdin or ""
@@ -661,8 +764,9 @@ class _Check:
                 "clean": not dry,
                 "rm": force and not dry,  # without it git keeps a file that was changed
                 "reset": hard,
-                "switch": force or "C" in letters or "--discard-changes" in options,
+                "switch": force or "C" in letters or bool(options & _SWITCHES_ANYWAY),
                 "stash": order in (["drop"], ["clear"]),
+                "submodule": order == ["deinit"] and force,
                 "tag": "d" in letters or "--delete" in options,
                 "worktree": order == ["remove"] and force,
                 "reflog": order in (["expire"], ["delete"]),
@@ -676,11 +780,27 @@ class _Check:
 
 
 def _program(word: str) -> str:
-    """rm for /bin/rm, python for python3.12, vercel for vercel@latest, git for git.exe or $GIT.
-    Lower case, because /bin/RM is rm on a Mac."""
+    """rm for /bin/rm, python for python3.12, vercel for vercel@latest, git for git.exe or $GIT, eas
+    for eas-cli, railway for @railway/cli. Lower case, because /bin/RM is rm on a Mac."""
+    word = re.sub(r"^@([\w-]+)/cli(?=@|$)", r"\1", word)
     name = re.split(r"[/\\]", word)[-1].strip("${}=").lower()
     name = re.sub(r"(?<=.)@.*|\.(exe|cmd|bat)$", "", name)
-    return re.sub(r"(?<=[a-z])[\d.]+$", "", name)
+    name = re.sub(r"(?<=[a-z])[\d.]+$", "", name)
+    short = re.sub("-(cli|tools)$", "", name)
+    return short if short in _ELSEWHERE else name
+
+
+def _code(name: str, args: list[str]) -> bool:
+    """Whether the command holds code in another language, or only has a script checked."""
+    if (name, *args[:1]) in (("php", "-r"), ("deno", "eval")):
+        return True
+    for before, word in zip(["", *args], args):
+        if re.fullmatch("-[a-z]{0,4}[ecp]|--(eval|print|check)", word):
+            return True
+        script = word[:1] != "-" and (before[:1] != "-" or re.search(r"\.\w+$", word))
+        if script or word == "-m":  # what follows is for that one
+            return False
+    return False
 
 
 def _plain(args: list[str]) -> list[str]:
@@ -739,8 +859,17 @@ def _only_looks(words: list[str], files: Iterable[tuple[str, str]] = ()) -> bool
     if name in _SHELLS and "-c" in words[:-1]:
         inner = commands(words[words.index("-c") + 1], "Bash")
         return all(_only_looks(one.words, one.files) for one in inner)
+    if name == "find":  # what it does with what it finds could be anything
+        return not _FOR_EACH & {*words}
     looks = (_LOOKS | {"logs", "ps", "images"}) & {*words[1:3]}
     return name in _READERS or (name not in _TOOLS and bool(looks))
+
+
+def _sql(args: list[str], command: Command) -> str | None:
+    """Text for a database that changes something there, or that can't be seen from here."""
+    text = re.sub("'[^']*'", "", " ".join([*args, command.stdin or ""]))
+    unseen = command.fed or any(w.startswith(("-f", "--file", "-InputFile")) for w in args)
+    return DATABASE if unseen or _SQL.search(text) else None
 
 
 def _api(args: list[str], stdin: str | None, whole: str) -> str | None:
