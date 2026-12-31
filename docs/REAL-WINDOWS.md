@@ -17,7 +17,7 @@ nothing but Perch, plays the person at the keyboard and on the page, and writes 
 | two | one window asks another one something and uses the answer |
 | commands | the everyday commands run without a permission prompt, one with something tacked on doesn't |
 | helpers, plan | a subagent's question and a plan are on the page for as long as they wait |
-| late | Perch is installed while the window is open |
+| late | Perch is installed while the window is open, and `/reload-plugins` brings it in |
 | hooks-off, hooks-off-busy | someone turns all hooks off, and with them the safety catch: in a resting window, and in the middle of a turn |
 | compact | after `/compact` a window still knows Perch |
 | resume | the window is closed, and `claude --resume` goes on with the talk |
@@ -66,9 +66,11 @@ No other test had shown these:
 
 ### Not tried
 
-Windows and Linux: Perch's own tests pass on Linux, but no real window has run there. `/bg` and `/fork`,
-because such a copy runs outside the test's own folder. `bypassPermissions`, because a test window shouldn't
-have that.
+- Windows and Linux. Perch's own tests pass on Linux, but no real window has run there.
+- Whether open windows load a newly installed Perch by themselves. Claude Code's changelog says so since
+  2.1.339. The test windows never touch the real settings, so they can't show it.
+- `/bg` and `/fork`, because such a copy runs outside the test's own folder.
+- `bypassPermissions`, because a test window shouldn't have that.
 
 ## Can a plugin wake an idle window?
 
