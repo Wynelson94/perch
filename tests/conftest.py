@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import socket
@@ -13,6 +14,7 @@ from perch import server
 
 # Even something that outlives its test must not fall back to the real data folder.
 os.environ["PERCH_HOME"] = tempfile.mkdtemp(prefix="perch-tests-")
+atexit.register(shutil.rmtree, os.environ["PERCH_HOME"], ignore_errors=True)
 
 
 class Clock:
