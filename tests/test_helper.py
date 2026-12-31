@@ -99,10 +99,11 @@ def test_it_prints_the_posts_for_its_window(running, window):
     begin(running, window)
     it = window.helper()
     listening(running, window)
+    home.run_file(window.pid, "typed").touch()
     running.feed.page_post("@docs go with papaya 🎉")
     assert it.says() == "Sam, on the Perch page: @docs go with papaya 🎉\n"
-    for kind in ("posts", "catch"):  # before Claude can have read it
-        assert home.run_file(window.pid, kind).exists()
+    assert home.run_file(window.pid, "posts").exists()  # before Claude can have read it
+    assert not home.run_file(window.pid, "typed").exists()
     assert it.runs()
 
 

@@ -29,41 +29,37 @@ UNASKED = "starts an agent that asks nobody"
 UNREADABLE = "is a command that Perch can't read"
 
 
-# when it is on
+# When it is on: a post is in the window, and the running turn isn't marked as typed. Only the mark
+# that turns it off has to be written, so it stays on when the disk is full.
 
 
 def post_entered(pid: int) -> None:
-    for kind in ("posts", "catch"):
-        run_file(pid, kind).touch()
+    run_file(pid, "posts").touch()
+    remove(run_file(pid, "typed"))
 
 
 def turn_starts(pid: int, typed: bool) -> None:
     """A turn that someone starts by typing runs without it: they are there and steering. What is
     typed during a turn only joins that turn, and a post may have started it."""
-    running = run_file(pid, "turn")
+    running, mark = run_file(pid, "turn"), run_file(pid, "typed")
     if not typed:
-        _again(pid)
+        remove(mark)
     elif not running.exists():
-        remove(run_file(pid, "catch"))
+        mark.touch()
     running.touch()
 
 
 def turn_ends(pid: int) -> None:
-    remove(run_file(pid, "turn"))
-    _again(pid)
+    for kind in ("typed", "turn"):
+        remove(run_file(pid, kind))
 
 
 def reset(pid: int, on: bool) -> None:
     """A new chat has no posts in it. A resumed one may."""
-    for kind in ("posts", "catch", "turn"):
+    for kind in ("typed", "turn", "posts"):
         remove(run_file(pid, kind))
     if on:
         post_entered(pid)
-
-
-def _again(pid: int) -> None:
-    if run_file(pid, "posts").exists():
-        run_file(pid, "catch").touch()
 
 
 # what it says

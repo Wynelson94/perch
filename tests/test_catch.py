@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import time
 
@@ -931,7 +933,7 @@ def test_windows_line_ends_make_no_difference():
 
 
 def on():
-    return home.run_file(ME, "catch").exists()
+    return home.run_file(ME, "posts").exists() and not home.run_file(ME, "typed").exists()
 
 
 def test_a_post_puts_it_on_and_a_typed_turn_takes_it_off_until_that_turn_ends():
@@ -969,6 +971,27 @@ def test_a_turn_whose_end_was_missed_does_not_leave_it_off():
     catch.post_entered(ME)
     catch.turn_starts(ME, typed=True)
     catch.turn_starts(ME, typed=False)
+    assert on()
+
+
+@pytest.mark.parametrize("when", ["the turn began", "it ended", "the next began"])
+def test_a_full_disk_never_leaves_it_off(monkeypatch, when):
+    """Nothing can be written then, so nothing may have to be."""
+
+    def full(*args, **more):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    catch.post_entered(ME)
+    steps = {
+        "the turn began": lambda: catch.turn_starts(ME, typed=True),
+        "it ended": lambda: catch.turn_ends(ME),
+        "the next began": lambda: catch.turn_starts(ME, typed=False),
+    }
+    for name, step in steps.items():
+        if name == when:
+            monkeypatch.setattr(type(home.home()), "touch", full)
+        with contextlib.suppress(OSError):
+            step()
     assert on()
 
 

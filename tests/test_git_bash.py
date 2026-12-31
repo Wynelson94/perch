@@ -109,7 +109,7 @@ def test_a_post_arrives_as_it_was_typed(running):
 
 def test_the_catch_checks_a_window_only_when_a_post_is_in_it():
     assert not asks(RM)
-    marks("posts", "catch")
+    marks("posts")
     assert asks(RM)
     assert not asks(LS)
 
@@ -168,7 +168,7 @@ def test_a_person_whose_name_has_everything_in_it(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "somewhere else" if os.name == "nt" else person))
     monkeypatch.setenv("USERPROFILE", str(person))
     monkeypatch.delenv("PERCH_HOME")
-    marks("posts", "catch")
+    marks("posts")
     assert (person / f".perch/run/{ME}.posts").exists()
     assert asks(RM, plugin=plugin)
     assert not asks(LS, plugin=plugin)

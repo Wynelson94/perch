@@ -30,7 +30,7 @@ case $1 in
     input=$(cat)
     case $input in
       *'"agent_id"'*) ;; # a subagent can go on with what a post asked for while someone types
-      *) [ -e "$run.catch" ] || exit 0 ;;
+      *) [ ! -e "$run.typed" ] || exit 0 ;;
     esac
     ;;
   moved) # does the feed have to hear of this step, or is this a turn that nobody reported?

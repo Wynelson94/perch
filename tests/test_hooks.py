@@ -83,8 +83,9 @@ def nobody(monkeypatch):
     monkeypatch.setattr(client, "ensure", call)
 
 
-def on(kind="catch"):
-    return run_file(ME, kind).exists()
+def on(kind=None):
+    """Whether there is this mark. Without one: whether the safety catch is on."""
+    return run_file(ME, kind).exists() if kind else on("posts") and not on("typed")
 
 
 def cards(feed):
@@ -130,8 +131,7 @@ def test_a_window_that_left_the_feed_is_told_nothing(feed):
 )
 def test_the_catch_when_a_talk_begins(feed, source, before, after):
     if before:
-        for kind in ("posts", "catch"):
-            run_file(ME, kind).touch()
+        run_file(ME, "posts").touch()
     begin(source)
     assert on() == on("posts") == after
 
@@ -173,7 +173,6 @@ def test_the_title_of_the_window_is_kept_up_to_date(helped):
 )
 def test_what_a_person_types(helped, text):
     run_file(ME, "posts").touch()
-    run_file(ME, "catch").touch()
     prompt(text)
     assert not on()
 
@@ -629,7 +628,7 @@ def test_the_catch_goes_on_again_even_when_perch_does_not_answer(monkeypatch):
     monkeypatch.setenv("CLAUDE_PID", str(ME))
     run_file(ME, "posts").touch()
     for name in ("Stop", "StopFailure", "Interrupt"):
-        run_file(ME, "catch").unlink(missing_ok=True)
+        run_file(ME, "typed").touch()
         assert hooks.answer(event(name)) is None
         assert on(), name
 

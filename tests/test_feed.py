@@ -427,14 +427,14 @@ def test_the_sweep_closes_windows_that_are_gone_and_tidies_their_files(feed, dea
     feed.page_post("hello")
     for pid in (ME, dead_pid):
         assert feed.turn(pid, "session", None)["lines"]
-        home.run_file(pid, "catch").touch()
-    fresh, old = (home.run_file(ME, f"catch.{n}.new") for n in (1, 2))  # half-written
+        home.run_file(pid, "posts").touch()
+    fresh, old = (home.run_file(ME, f"posts.{n}.new") for n in (1, 2))  # half-written
     fresh.touch()
     old.touch()
     os.utime(old, (1, 1))
     feed.sweep()
     assert names(feed) == ["docs"] and set(feed._joined) == set(feed._handed) == {ME}
-    assert home.run_file(ME, "catch").exists() and not home.run_file(dead_pid, "catch").exists()
+    assert home.run_file(ME, "posts").exists() and not home.run_file(dead_pid, "posts").exists()
     assert fresh.exists() and not old.exists()
 
 

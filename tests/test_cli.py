@@ -402,12 +402,13 @@ def test_a_fault_is_written_down_without_what_it_was_about(report, monkeypatch, 
 
 
 def test_a_log_that_cannot_be_written_stops_nothing(feed, report):
-    run_file(ME, "posts").touch()
+    for kind in ("posts", "typed"):
+        run_file(ME, kind).touch()
     log = home.home() / "hooks.log"
     log.unlink(missing_ok=True)
     log.mkdir()
     report("hook", {"hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>\nx"})
-    assert run_file(ME, "catch").exists()
+    assert not run_file(ME, "typed").exists()
     assert report("catch", {"tool_name": "Bash", "tool_input": {"command": "ls"}})[1] == "ok\n"
 
 
