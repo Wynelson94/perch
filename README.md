@@ -130,7 +130,7 @@ I built it on a Mac and tested it there with Claude Code 2.1.358. Its own tests 
 
 ## More
 
-- [docs/REAL-WINDOWS.md](docs/REAL-WINDOWS.md): how a post can wake an idle window, and what I tried to find out
+- [docs/REAL-WINDOWS.md](docs/REAL-WINDOWS.md): what I tried in real windows, and how a post can wake an idle one
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to work on Perch
 - [CHANGELOG.md](CHANGELOG.md): what changed
 
