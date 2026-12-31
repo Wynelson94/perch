@@ -104,6 +104,12 @@ _ACTS = set(
     fork permissions promote rollback finalize trigger terminate destroy disable revoke grant
     purge""".split()
 )
+_ACTS_OF_CONNECTORS = _ACTS | set(
+    """assign call charge cleanup close del drain drop erase exec flush flushall flushdb hdel
+    migrate migration mutate mutation patch put reboot redeploy refund reopen rerun restart rollout
+    scale srem truncate uninstall upgrade wipe xdel zrem""".split()
+)
+_ON_THE_SCREEN = set("browser drag page tab tabs window".split())  # browser_drop, close_tab
 
 
 def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -> str | None:
@@ -119,7 +125,8 @@ def reason(tool: str, given: dict[str, Any], cwd: str = "", scratch: str = "") -
         sql = given.get("sql") or (asks and given.get("query"))
         if sql:
             return DATABASE if _SQL.search(str(sql)) else None
-        acts = {*said} & ({"batch"} if said == ["batch"] else _ACTS)
+        acts = {*said} & ({"batch"} if said == ["batch"] else _ACTS_OF_CONNECTORS)
+        acts -= {"close", "drop"} if _ON_THE_SCREEN & {*said} else set()
         if said[:2] == ["execute", "read"] or (acts == {"run"} and _TRIES & {*said}):
             return None
         return CONNECTOR if acts and said[0] not in _LOOKS else None
@@ -136,7 +143,8 @@ _GENERATED = set(
     """node_modules dist build out target coverage htmlcov __pycache__ .venv venv .next .nuxt
     .output .svelte-kit .turbo .cache .parcel-cache .pytest_cache .mypy_cache .ruff_cache .tox
     .coverage .nyc_output .gradle .terraform DerivedData .DS_Store playwright-report
-    test-results""".split()
+    test-results .vite .expo .astro .angular .docusaurus storybook-static Pods package-lock.json
+    yarn.lock pnpm-lock.yaml bun.lock bun.lockb""".split()
 )
 _DELETE = set(
     """rm grm rmdir unlink shred srm trash del erase rd ri remove-item clear-content clc
@@ -283,7 +291,8 @@ _READERS = set(
 _TOOLS = _READERS | set(
     """ag eza mkdir touch cp mv ln chmod chown open code vim vi nvim nano emacs yq sed zip unzip tar
     gzip set unset function return select trap read kill pytest jest vitest mocha playwright cypress
-    rspec phpunit eslint prettier biome ruff black mypy tsc shellcheck pdb""".split()
+    rspec phpunit eslint prettier biome ruff black mypy tsc shellcheck pdb perch
+    notify-send""".split()
 )
 _LOCAL_TASK = re.compile(  # but test-and-deploy is more than a test
     r"(?!.*[-:_]and[-:_])(test|lint|check|verify)([-:_]|$)|build([-:_]release)?$"
@@ -292,12 +301,16 @@ _LOCAL_TASK = re.compile(  # but test-and-deploy is more than a test
 # In the name of a script or a task. But release-notes doesn't release anything.
 _ABOUT_IT = "notes|check|test|spec|dry|json|md"
 _PUBLISHING = re.compile(
-    r"(^|[-:._])(deploy|(un)?publish|release|promote|push|upload|submit)"
+    r"(^|[-:._])(deploy|(un)?publish|release|ship|promote|push|upload|submit)"
     rf"(?![a-z]|ToMavenLocal|[-:_.]({_ABOUT_IT}))"
 )
 _DELETING = re.compile(
-    r"(^|[-:._])(destroy|delete|drop|wipe|tear-?down)"
+    r"(^|[-:._])(destroy|delete|drop|wipe|purge|nuke|tear-?down)"
     rf"(?![a-z]|[-:_.]({_ABOUT_IT}|cache|build|logs))"
+)
+_SENDING = re.compile(  # also money; and send-test-email does send one
+    r"(^|[-:._])(send|invite|charge|refund)"
+    r"(?![a-z]|[-:_.](dry|(test|spec|check)(\.\w+)?$))"
 )
 _FRAMEWORK = re.compile(
     r"\b(db|database|schema|ecto|migrat\w*)[ .:_-](drop|reset|push|wipe|clean|fresh|refresh|undo"
@@ -318,6 +331,8 @@ _LOCAL = re.compile(
     re.I,
 )
 _REMOTE = re.compile(r"\w+://|[^/\\]{2,}:")
+_NAME = re.compile(r"\$(?:env:)?(?:(\w+)|\{(\w+)(?::-([^${}]*))?\})")  # also ${NAME:-this instead}
+_AS_IT_IS = re.compile(r"[\w./:@+~-]+")  # the shell leaves such a word alone
 _CURL_WITH_A_WORD = "AbcCDeEhHKmoPQrtuUwxyYz"
 _CURL_WITH_A_WORD_LONG = set(
     """header output max-time connect-timeout user user-agent cookie cookie-jar retry retry-delay
@@ -329,15 +344,17 @@ class _Check:
     """One call. It follows folders and names as far as they are certain."""
 
     def __init__(self, text: str, scratch: str) -> None:
-        self.text, self.scratch, self.shell = text, scratch, ""
+        self.text, self.scratch, self.shell = text, _real(scratch), ""
+        places = (*TEMPORARY, os.environ.get("TMPDIR") or "")
+        self.roots = {self.scratch, *map(_real, places)} - {""}
         self.names: dict[str, str] = {}  # what they surely stand for right now
         self.values: dict[str, list[str]] = {}  # and everything they are ever set to
         self.functions: set[str] = set()
         self.read = 0
         self.temporary = {
-            name: os.environ[name]
+            name: os.environ.get(name) or None
             for name in ("TMPDIR", "TEMP", "TMP")
-            if os.environ.get(name) and not re.search(rf"\b{name}\s*=", text)
+            if not re.search(rf"\b{name}\s*=", text)
         }
 
     def script(self, text: str, shell: str, cwd: str | None) -> str | None:
@@ -355,12 +372,6 @@ class _Check:
             self.names, self.shell = outer
 
     def each(self, found: list[Command], cwd: str | None, outermost: bool) -> str | None:
-        starts = [_program(command.words[0]) if command.words else "" for command in found]
-        moves = [i for i, c in enumerate(found) if starts[i] in _MOVE or _MOVE & {*c.words[1:]}]
-        takes_in = bool(_TAKES_IN & {*starts})  # that can change the folder and the names, too
-        if moves or takes_in:
-            apart = any(command.then == "&" for command in found)  # then maybe not in this shell
-            cwd = None if moves != [0] or takes_in or apart else self.folder(found[0], cwd)
         for command in found:
             for name, value in command.names.items():
                 self.values.setdefault(name, []).append(value)
@@ -368,17 +379,37 @@ class _Check:
                 self.values.setdefault(command.words[1], []).extend(command.words[3:])
             if command.words[:1] == ["function"] or (command.then == "(" and self.shell == "Bash"):
                 self.functions.update(command.words[-1:])
+        starts = [_program(command.words[0]) if command.words else "" for command in found]
+        moves = [i for i, c in enumerate(found) if starts[i] in _MOVE or _MOVE & {*c.words[1:]}]
+        takes_in = bool(_TAKES_IN & {*starts})  # that can change the folder and the names, too
+        there = len(found)  # up to here the folder is known
+        if moves or takes_in:
+            apart = any(command.then == "&" for command in found)  # then maybe not in this shell
+            first = moves[:1] == [0] and not (takes_in or apart)
+            cwd = self.folder(found[0], cwd) if first else None
+        if moves[1:]:  # a loop or a function can come back to what stands before the second one
+            once = all(command.certain for command in found[: moves[1] + 1])
+            there = moves[1] if once and not self.functions else 0
         given = Counter(name for command in found for name in _given(command))
+        loop, values = "", [""]  # the name in the loop around it, and what that stands for
         for i, command in enumerate(found):
-            what = self.judge(command.words, command, cwd) if command.words else None
-            if what:
-                return what
+            words = command.words
+            if words[:1] in (["for"], ["done"]):
+                self.names.pop(loop, None)
+                loop, values = _loop(command, given) if outermost and not takes_in else ("", [""])
+            for value in values:
+                if loop:
+                    self.names[loop] = value
+                what = self.judge(words, command, cwd if i < there else None) if words else None
+                if what:
+                    return what
             happens = command.certain and command.before in ("", ";", "\n") and not command.place
             if outermost and happens and command.then in ("", ";", "\n", "&&") and not takes_in:
                 made = i > 0 and starts[i - 1] == "mktemp" and bool(found[i - 1].place)
                 for name, value in command.names.items():
                     value = "/tmp/made" if made and value == "$" else self.filled(value)
-                    if given[name] == 1 and not re.search(r"\s", value):  # bash cuts it there
+                    # bash cuts it at a space, and names in names could grow without end
+                    if given[name] == 1 and re.fullmatch(r"\S{,999}", value):
                         self.names[name] = value
         return None
 
@@ -390,21 +421,28 @@ class _Check:
         return path if surely and os.path.isabs(path) and os.path.isdir(path) else None
 
     def filled(self, word: str) -> str:
-        """With the name at its beginning filled in, if it is known."""
-        name = re.match(r"\$(?:env:)?(?:(\w+)|\{(\w+)\})", word)
-        known = {**self.temporary, **self.names}.get(name[1] or name[2]) if name else None
-        return word if name is None or known is None else known + word[name.end() :]
+        """With the names in it filled in, as far as they are known."""
+        known = {**self.temporary, **self.names}
+
+        def value(name: re.Match[str]) -> str:
+            stands_for = known.get(name[1] or name[2], name[0])
+            return stands_for or name[3] or (name[0] if stands_for is None else "")
+
+        return _NAME.sub(value, word)
 
     def judge(self, words: list[str], command: Command, cwd: str | None) -> str | None:
         self.read += len(words)
         if self.read > 200_000:  # a long line can be read in too many ways
             raise Unreadable
         variable = re.fullmatch(r"\$\{?(\w+)\}?", words[0])
-        for value in self.values.get(variable[1], []) if variable else []:
+        values = self.values.pop(variable[1], []) if variable else []  # or C="$C -v" never ends
+        for value in values:
             program = [*value.split(), *words[1:]]
             what = self.judge(program, command, cwd) if program else None
             if what:
                 return what
+        if variable and values:
+            self.values[variable[1]] = values
         name, args = _program(words[0]), words[1:]
         if name in _SHELLS:
             return self.a_shell(name, args, command, cwd)
@@ -432,9 +470,9 @@ class _Check:
         if name in ("curl", "wget") and _web("iwr", args):
             return SENDS  # in PowerShell these can be other names for Invoke-WebRequest
         if name == "curl":
-            return _curl(args)
+            return _curl([self.filled(word) for word in args])
         if name in ("wget", "http", "https", "xh", *_WEB):
-            return _web(name, args)
+            return _web(name, [self.filled(word) for word in args])
         if name in _SEND:
             return None if name == "scp" and _comes_here(args) else SENDS
         if name in _DATABASES:
@@ -444,15 +482,18 @@ class _Check:
             sends = re.search(r"\b(send|keystroke|click)\b", text, re.I)
             deletes = re.search(r"\b(delete|empty|remove|shell script)\b", text, re.I)
             return SENDS if sends else DELETES if deletes else None
-        if name in self.functions and args:  # as in run() { "$@"; }
-            return self.judge(args, command, cwd)
-        return self.any_other(name, args, command, cwd)
+        maybe_empty = variable and variable[1] not in self.names  # as in $DRY_RUN rm x
+        if args and (maybe_empty or name in self.functions):  # as in run() { "$@"; }
+            what = self.judge(args, command, cwd)
+            if what or not maybe_empty:
+                return what
+        return self.any_other(words, command, cwd)
 
-    def any_other(
-        self, name: str, args: list[str], command: Command, cwd: str | None
-    ) -> str | None:
+    def any_other(self, words: list[str], command: Command, cwd: str | None) -> str | None:
         """A program without rules of its own. Its name and its words can still say it."""
-        if name in _TOOLS or _LOCAL_TASK.match(name):
+        name, args = _program(words[0]), words[1:]
+        called = _program(re.sub("(?<=[a-z0-9])(?=[A-Z])", "-", words[0]))  # sendAll is send-all
+        if name in _TOOLS or _LOCAL_TASK.match(called):
             return None
         if name in _ALWAYS:
             return _ALWAYS[name]
@@ -479,18 +520,20 @@ class _Check:
             return PUBLISHES
         if name == "dotnet" and "publish" in said:  # into a folder, or where a profile says
             return PUBLISHES if re.search("PublishProfile|Registry", " ".join(args)) else None
-        if _FRAMEWORK.search(" ".join([name, *path[:3]])):
+        if _FRAMEWORK.search(" ".join([called, *path[:3]])):
             return DATABASE
         tries_out = any(map(_TRY_OUT.fullmatch, args))
-        if _PUBLISHING.search(name):  # npm keeps that option for itself when it runs a script
+        if _PUBLISHING.search(called):  # npm keeps that option for itself when it runs a script
             honest = name in ("publish", "semantic-release")
             return None if tries_out and honest else PUBLISHES
         tasks = [word for word in args if word[:1] != "-" or word[:8] == "--target"]
         tasks = [word.split("=")[-1] for word in tasks] if name in _MAKE else []
         if any(map(_PUBLISHING.search, tasks)):
             return PUBLISHES
-        if any(map(_DELETING.search, [name, *tasks])):
+        if any(map(_DELETING.search, [called, *tasks])):
             return DELETES
+        if any(map(_SENDING.search, [called, *tasks])):
+            return SENDS
         if path and _LOCAL_TASK.match(path[0]):  # as in cargo test deploy
             return None
         what = self.inside(args, command, cwd)
@@ -498,9 +541,9 @@ class _Check:
             return what
         if _OUT & said:
             return PUBLISHES
-        return (
-            SENDS if "send" in said else DELETES if any(map(_DELETING_WORD.match, said)) else None
-        )
+        if any(re.match("send(?![a-z])", word) for word in said):
+            return SENDS
+        return DELETES if any(map(_DELETING_WORD.match, said)) else None
 
     def inside(self, args: list[str], command: Command, cwd: str | None) -> str | None:
         """`docker exec web rm x`, `op run -- npm run deploy`: which of the words is the program
@@ -528,10 +571,12 @@ class _Check:
                 return HANDED  # as in python3 -c "$(curl ...)"
             if _code(name, args):
                 return None
-            if command.before in ("|", "|&") and not _plain(args):
+            if command.before in ("|", "|&") and _plain(args) in ([], ["$"]):
                 return HANDED
         if args[:1] == ["rm"] and name in ("npm", "pnpm", "yarn", "bun"):
             return None  # a package, which can be installed again
+        if name in ("xargs", "gxargs", "parallel") and "{}" not in "".join(args):
+            args = [*args, "$"]  # what comes through the pipe is added at the end
         after_option = False
         for i, word in enumerate(args):
             if word.startswith("-"):
@@ -675,23 +720,24 @@ class _Check:
         if cwd is None and not os.path.isabs(fixed):
             parts = os.path.normpath(fixed).split(os.sep)
         else:
-            full, scratch = os.path.realpath(os.path.join(cwd or "", fixed)), _real(self.scratch)
-            roots = {scratch, *map(_real, (*TEMPORARY, os.environ.get("TMPDIR") or ""))} - {""}
-            if full in roots:  # not all of it, but the window's own folder may go
+            full = os.path.realpath(os.path.join(cwd or "", fixed))
+            if full in self.roots:  # not all of it, but the window's own folder may go
                 called = re.sub(r"\$(\w+|\{\w*\})?|[*?]", "", wild[0])
-                return full == scratch or bool(called)
-            if any(full.startswith(root + os.sep) for root in roots):
+                return full == self.scratch or bool(called)
+            if any(full.startswith(root + os.sep) for root in self.roots):
                 return True
             parts = os.path.relpath(full, _real(cwd or "/unknown")).split(os.sep)
-        if ".." in parts:  # outside the project only the thing itself counts
-            parts = parts[-1:]
+        if ".." in parts and "DerivedData" not in parts:  # that one is Xcode's wherever it is
+            parts = parts[-1:]  # outside the project only the thing itself counts
         return any(map(_generated, (*parts, *wild)))
 
     def find(self, args: list[str], command: Command, cwd: str | None) -> str | None:
         first = next((i for i, word in enumerate(args) if word[:1] in ("-", "(", "!")), len(args))
         roots = args[:first] or ["."]
-        names = [args[i + 1] for i, word in enumerate(args[:-1]) if word in ("-name", "-iname")]
-        if len(names) == 1 and not {"-o", "-or", "!", "-not"} & {*args}:
+        acts = [i for i, word in enumerate(args) if word == "-delete" or word in _FOR_EACH]
+        pairs = zip(args[: min(acts, default=0)], args[1:])  # a -name after that comes too late
+        names = [name for word, name in pairs if word in ("-name", "-iname")]
+        if len(names) == 1 and not {"-o", "-or", ",", "!", "-not"} & {*args}:
             roots = [f"{root}/{names[0]}" for root in roots]
         if "-delete" in args:
             return self.deletes(roots, cwd)
@@ -830,6 +876,15 @@ def _given(command: Command) -> Iterator[str]:
         name = re.fullmatch(r"(\w+)(\[.*|\+?=.*)?", word, re.S)
         if name:
             yield name[1]
+
+
+def _loop(command: Command, given: Counter[str]) -> tuple[str, list[str]]:
+    """The name in `for NAME in a b; do`, and everything it stands for there, if that's certain."""
+    words = command.words
+    named = words[2:3] == ["in"] and given[words[1]] == 1 and command.then in (";", "\n")
+    if named and 3 < len(words) < 100 and all(map(_AS_IT_IS.fullmatch, words[3:])):
+        return words[1], words[3:]
+    return "", [""]
 
 
 def _risky(text: str) -> bool:

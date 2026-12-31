@@ -24,7 +24,10 @@ _PATTERNS = [
     ("a private key", r"-----BEGIN (?:[A-Z]+ ){0,4}PRIVATE KEY-----"),
     ("a private key", r"AGE-SECRET-KEY-1[A-Z0-9]{20}"),
     ("an API key", _START + r"sk-(?=[A-Za-z_-]{0,40}\d)[A-Za-z0-9_-]{20}"),
-    ("an API key", _START + r"(?:[rs]k_live|sk_test|whsec|sb_secret|sbp|re|npm)_[A-Za-z0-9_]{20}"),
+    ("an API key", _START + r"(?:[rs]k_live|sk_test|whsec|sb_secret)_[A-Za-z0-9_]{20}"),
+    # but re_export_all_public_symbols and npm_config_legacy_peer_deps are ordinary names
+    ("an API key", _START + r"re_(?=[A-Za-z0-9_]{0,40}\d)[A-Za-z0-9_]{20}"),
+    ("an API key", _START + r"(?:npm|sbp)_[A-Za-z0-9]{20}"),
     ("an API key", _START + r"AIza[A-Za-z0-9_-]{35}"),
     ("an API key", _START + r"(?:hf_|gsk_|ntn_|figd_|GOCSPX-|SG\.|hvs\.|ya29\.)[\w.-]{20}"),
     ("an API key", _START + r"(?:xai-|dop_v1_|shpat_|lin_api_|dckr_pat_)[\w-]{20}"),

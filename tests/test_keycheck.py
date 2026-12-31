@@ -21,6 +21,9 @@ SECRETS = {
     "password is": "the password is " + "tr0ub4dor-and-3",
     "api key colon": "API_KEY: '" + BODY[:16] + "'",
     "url": "postgres://" + "app:" + "s3cretpw@db.example.com/main",
+    "npm": "npm_" + BODY[:36],
+    "supabase": "sbp_" + "0123456789abcdef" * 2 + "01234567",
+    "resend": "re_" + BODY[:8] + "_" + BODY[:24],
 }
 
 ORDINARY = [
@@ -32,6 +35,9 @@ ORDINARY = [
     "see http://127.0.0.1:47717/ and ask @wren",
     "password: ask me in the window",
     "the desk-lamp-and-chair-and-table-set arrived",
+    "npm_config_legacy_peer_deps=true makes npm ci work",
+    "npm_config_node_gyp_version_10 is set",
+    "re_calculate_invoice_totals is slow, re_export_all_public_symbols isn't",
 ]
 
 
