@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import IO, Any
 
 from .home import home
+
+CONNECTIONS = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # Linux only
 
 _started: list[subprocess.Popen[bytes]] = []
 
@@ -41,6 +44,25 @@ def alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    return True
+
+
+def same_account(port: int) -> bool:
+    """Whether the program that connected from this port runs under this account, or as root. Yes
+    when nobody can tell, and on Windows, where other accounts don't see this one's commands."""
+    try:
+        if sys.platform == "darwin":  # lsof lists the connections of this account only
+            look = ["/usr/sbin/lsof", "-nPw", "-Fn", f"-iTCP@127.0.0.1:{port}"]
+            found = subprocess.run(look, capture_output=True, text=True, timeout=5).stdout
+            return f"n127.0.0.1:{port}->" in found
+        if sys.platform == "linux":
+            lines = [line for file in CONNECTIONS if file.exists() for line in file.open()]
+            for part in map(str.split, lines):
+                if part[1].endswith(f"0100007F:{port:04X}"):
+                    return int(part[7]) in (0, os.getuid())
+            return "microsoft" in platform.release().lower()  # or the browser is on Windows
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     return True
 
 

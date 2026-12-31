@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import socket
@@ -65,12 +66,14 @@ def test_a_whole_visit_stays_on_this_computer(no_way_out):
         got = client.call("/api/window/listen", {**me, "started": 1.0}, timeout=30)
         assert got["lines"]
         code = client.call("/api/code")["code"]
-        assert perch.feed.enter(code)
         link = client.http.client.HTTPConnection(HERE, perch.port, timeout=5)
+        link.request("POST", "/api/page/enter", json.dumps({"code": code}))
+        key = json.loads(link.getresponse().read())["key"]
         for path in server.PAGE_FILES:
             link.request("GET", path)
             assert link.getresponse().read()
-        link.request("GET", "/api/page/state", headers={"X-Perch": home.page_key()})
+        signed = home.sign(key, b"GET /api/page/state 1 ")
+        link.request("GET", "/api/page/state", headers={"X-Perch": f"1 {signed}"})
         assert b"docs" in link.getresponse().read()
         link.close()
     finally:
@@ -119,5 +122,7 @@ def test_the_page_names_no_other_address():
     assert files
     for path in files:
         text = path.read_text(encoding="utf-8")
+        if path.name == "icon.svg":  # the name of the SVG format; no browser ever fetches it
+            text = text.replace('xmlns="http://www.w3.org/2000/svg"', "", 1)
         found = re.findall(r"\b\w+://\S*|[\"'(=]\s*//[\w.-]+|@import|\burl\(|\bwss?:", text)
         assert not found, f"{path.name}: {found}"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import hmac
 import http.client
 import inspect
 import json
@@ -21,18 +23,26 @@ START = {"pid": ME, "session": "talk", "cwd": "/work/docs", "title": "docs", "so
 
 def launch(**options):
     perch = server.Perch(**options)
-    thread = threading.Thread(target=perch.run)
+    thread = threading.Thread(target=perch.run, daemon=True)  # a failed test must not hang the rest
     thread.start()
     return perch, thread
 
 
+@contextlib.contextmanager
+def launched(**options):
+    perch, thread = launch(**options)
+    try:
+        yield perch
+    finally:
+        perch.stop()
+        thread.join(5)
+    assert not thread.is_alive()
+
+
 @pytest.fixture
 def running():
-    perch, thread = launch()
-    yield perch
-    perch.stop()
-    thread.join(5)
-    assert not thread.is_alive()
+    with launched() as perch:
+        yield perch
 
 
 def ask(port, method, path, body=None, **headers):
@@ -54,8 +64,25 @@ def as_window(port, path, body, **headers):
     return status, json.loads(text)
 
 
+def page_key(port):
+    """The way a page gets it: with the code from its address."""
+    code = as_window(port, "/api/code", {})[1]["code"]
+    return json.loads(ask(port, "POST", "/api/page/enter", {"code": code})[2])["key"]
+
+
+def signed(key, text):
+    return hmac.new(key.encode(), text.encode(), "sha256").hexdigest()
+
+
+def by_page(key, path, body=None, nonce="n1"):
+    """What a page sends to show that it knows the key, without sending the key."""
+    method, said = ("GET", "") if body is None else ("POST", json.dumps(body))
+    return f"{nonce} {signed(key, f'{method} {path} {nonce} {said}')}"
+
+
 def as_page(port, method, path, body=None, **headers):
-    status, _, text = ask(port, method, path, body, **{"X_Perch": home.page_key(), **headers})
+    sent = {"X_Perch": by_page(page_key(port), path, body), **headers}
+    status, _, text = ask(port, method, path, body, **sent)
     return status, json.loads(text)
 
 
@@ -95,17 +122,33 @@ def test_the_same_requests_work_from_the_page_itself(running):
 
 
 def test_each_key_opens_only_its_own_door(running):
-    port, window, page = running.port, home.key(), home.page_key()
+    port, window, page = running.port, home.key(), page_key(running.port)
+    path, post = "/api/page/state", "/api/page/post"
     for wrong in ("", "Bearer ", "Bearer nope", f"Bearer {page}", window):
         assert ask(port, "POST", "/api/window/start", START, Authorization=wrong)[0] == 403
-    for path in ("/api/code", "/api/quit", "/api/status"):
-        assert ask(port, "POST", path, {}, X_Perch=page)[0] == 403
-        assert ask(port, "POST", path, {})[0] == 403
-    for wrong in ("", "nope", window):
-        assert ask(port, "GET", "/api/page/state", X_Perch=wrong)[0] == 403
-        assert ask(port, "POST", "/api/page/post", {"text": "x"}, X_Perch=wrong)[0] == 403
-    bearer = {"Authorization": f"Bearer {window}"}
-    assert ask(port, "GET", "/api/page/state", **bearer)[0] == 403
+    for other in ("/api/code", "/api/quit", "/api/status"):
+        assert ask(port, "POST", other, {}, X_Perch=by_page(page, other, {}))[0] == 403
+        assert ask(port, "POST", other, {})[0] == 403
+    assert ask(port, "GET", path, X_Perch=by_page(page, path))[0] == 200
+    good = by_page(page, post, {"text": "hi"})
+    for wrong in (
+        "",
+        "n1",
+        page,
+        f"n1 {page}",
+        by_page(window, path),
+        by_page(page, path + "?q=1"),  # signed for another question
+        f"n1 {signed(page, f'PUT {path} n1 ')}",
+        by_page(page, path).replace("n1", "n2"),
+        f"n1 {signed(page, 'answer n1')}",
+        good,
+    ):
+        assert ask(port, "GET", path, X_Perch=wrong)[0] == 403
+        if wrong != good:
+            assert ask(port, "POST", post, {"text": "hi"}, X_Perch=wrong)[0] == 403
+    assert ask(port, "POST", post, {"text": "changed on the way"}, X_Perch=good)[0] == 403
+    assert ask(port, "GET", path, Authorization=f"Bearer {window}")[0] == 403
+    assert running.feed.store.posts() == []
 
 
 def test_the_server_proves_it_knows_the_key(running):
@@ -114,14 +157,77 @@ def test_the_server_proves_it_knows_the_key(running):
     assert status == 200 and got["proof"] == home.proof("abc") and home.key() not in str(got)
 
 
-def test_a_code_is_swapped_for_the_page_key_once(running):
+def test_an_answer_shows_the_page_that_it_comes_from_the_same_perch(running):
+    """An open page must not take whatever is on the port next for Perch."""
+    port, key = running.port, page_key(running.port)
+    wanted = signed(key, "answer n7")
+    for method, name, body, status in (
+        ("GET", "state", None, 200),
+        ("GET", "posts?q=don%27t", None, 200),
+        ("POST", "post", {"text": "@nobody hi"}, 409),
+        ("POST", "post", {"text": 5}, 400),
+        ("GET", "nothing", None, 404),
+    ):
+        path = f"/api/page/{name}"
+        got, headers, text = ask(port, method, path, body, X_Perch=by_page(key, path, body, "n7"))
+        assert (got, headers.get("X-Perch")) == (status, wanted), (name, text)
+        assert key not in str(headers) + text.decode()
+        for refused in (
+            ask(port, method, path, body),
+            ask(port, method, path, body, X_Perch="n7 x"),
+        ):
+            assert refused[0] == 403 and "X-Perch" not in refused[1]
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    link.request("GET", "/api/page/state", None, {"X-Perch": by_page(key, "/api/page/state")})
+    link.getresponse().read()
+    link.request("GET", "/api/hello?n=1")  # the next one on the same connection
+    assert link.getresponse().getheader("X-Perch") is None
+    link.close()
+
+
+def test_a_pages_key_lives_only_as_long_as_this_perch():
+    """Another program can take the port when Perch stops, and read what the page left there."""
+    path = "/api/page/state"
+    with launched() as perch:
+        port, key = perch.port, page_key(perch.port)
+        assert ask(port, "GET", path, X_Perch=by_page(key, path))[0] == 200
+        assert page_key(port) == key  # all open pages have the same one
+        kept = [f.read_bytes() for f in home.home().rglob("*") if f.is_file()]
+        assert kept and not [data for data in kept if key.encode() in data]
+    with launched() as perch:
+        assert perch.port == port and page_key(port) != key
+        assert ask(port, "GET", path, X_Perch=by_page(key, path))[0] == 403
+
+
+def test_a_code_works_once(running):
     port = running.port
     code = as_window(port, "/api/code", {})[1]["code"]
     enter = lambda c: ask(port, "POST", "/api/page/enter", {"code": c})  # noqa: E731
     assert enter("wrong")[0] == 403
     status, _, text = enter(code)
-    assert status == 200 and json.loads(text) == {"key": home.page_key()}
+    assert status == 200 and len(json.loads(text)["key"]) == 64
     assert enter(code)[0] == 403
+
+
+def test_a_code_is_no_use_to_another_account(running, monkeypatch):
+    """The command that opens the page can be seen by everyone on the computer, code included."""
+    port, asked = running.port, []
+    code = as_window(port, "/api/code", {})[1]["code"]
+    theirs = lambda client_port: asked.append(client_port)  # noqa: E731
+    with monkeypatch.context() as patch:
+        patch.setattr(server.system, "same_account", theirs)
+        assert ask(port, "POST", "/api/page/enter", {"code": code})[0] == 403
+    assert asked and asked[0] != port
+    assert ask(port, "POST", "/api/page/enter", {"code": code})[0] == 200  # still the owner's
+
+
+def test_what_another_program_left_in_the_browser_is_removed(running):
+    """A service worker answers in place of the server, for good. A browser that has one for this
+    address asks for it again at every visit, and then gets one that removes itself."""
+    status, headers, text = ask(running.port, "GET", "/sw.js", Service_Worker="script")
+    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
+    assert b"unregister" in text
+    assert ask(running.port, "GET", "/sw.js")[0] == 404
 
 
 def test_every_reply_carries_the_safety_headers(running):
@@ -132,7 +238,7 @@ def test_every_reply_carries_the_safety_headers(running):
         ask(port, "GET", "/api/hello?n=1"),
         ask(port, "GET", "/nothing"),
         ask(port, "GET", "/api/page/state"),
-        ask(port, "GET", "/api/page/state", X_Perch=home.page_key()),
+        ask(port, "GET", "/api/page/state", X_Perch=by_page(page_key(port), "/api/page/state")),
         ask(port, "PUT", "/"),
     ]
     for status, headers, _ in replies:
@@ -279,8 +385,10 @@ def test_an_answer_that_cannot_be_written_is_offered_again(running, monkeypatch)
 def test_the_page_hears_about_changes(running):
     port = running.port
     link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    link.request("GET", "/api/page/live", headers={"X-Perch": home.page_key()})
+    key, path = page_key(port), "/api/page/live"
+    link.request("GET", path, headers={"X-Perch": by_page(key, path)})
     reply = link.getresponse()
+    assert reply.getheader("X-Perch") == signed(key, "answer n1")
     assert reply.getheader("Content-Type") == "text/event-stream"
     first = reply.readline()
     assert first.startswith(b"data: ")

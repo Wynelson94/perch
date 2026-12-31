@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import select
 import socket
 import socketserver
@@ -39,7 +40,13 @@ PAGE_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
+# Perch has no service worker. A browser asks for one when another program on this port once left
+# one behind, which would go on answering in Perch's place. This one removes itself.
+NO_WORKER = b"""addEventListener('install', () => skipWaiting());
+addEventListener('activate', () => registration.unregister());
+"""
 
 Fields = dict[str, type]
 _WHO: Fields = {"pid": int, "session": str, "cwd": str}
@@ -97,7 +104,7 @@ class Perch(ThreadingHTTPServer):
             raise Busy
         self._held = held  # before the database is touched
         self.feed = Feed(Store(home.home() / "feed.db"))
-        self.key, self.page_key = home.key(), home.page_key()
+        self.key = home.key()
         self.files = {
             path: ((HERE / "web" / name).read_bytes(), kind)
             for path, (name, kind) in PAGE_FILES.items()
@@ -114,6 +121,7 @@ class Perch(ThreadingHTTPServer):
                     self._let_go()
                     raise
         self.port = int(self.server_address[1])
+        self.page_key = secrets.token_hex(32)  # kept nowhere else, so it ends with this server
         home.write_private(home.home() / "port", str(self.port))
 
     def server_bind(self) -> None:
@@ -173,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 60
     server: Perch
+    signature = ""
 
     def do_GET(self) -> None:
         self._answer()
@@ -201,8 +210,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         for name, value in SAFETY.items():
             self.send_header(name, value)
+        if self.signature:
+            self.send_header("X-Perch", self.signature)
 
     def _answer(self) -> None:
+        self.signature = ""
         self.server.count(1)
         try:
             self._route()
@@ -231,12 +243,18 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and path == "/api/hello":
             nonce = parse_qs(url.query).get("n", [""])[0][:100]
             self._reply(200, {"perch": __version__, "proof": home.proof(nonce)})
+        elif self.headers.get("Service-Worker"):
+            self._reply(200, NO_WORKER, "text/javascript; charset=utf-8")
         elif method == "POST" and path == "/api/page/enter":
-            if not self.server.feed.enter(_fields(body, {"code": str})["code"]):
+            code = _fields(body, {"code": str})["code"]
+            # everyone on this computer can see the command that opens the page, with the code in it
+            if not system.same_account(self.client_address[1]):
+                raise _Stop(403, "That link only works for the account that runs Perch.")
+            if not self.server.feed.enter(code):
                 raise _Stop(403, "That link has been used or is too old.")
             self._reply(200, {"key": self.server.page_key})
         elif path.startswith("/api/page/"):
-            self._allow(self.headers.get("X-Perch", ""), self.server.page_key)
+            self._from_page(body)
             self._page(method, path[len("/api/page/") :], parse_qs(url.query), body)
         elif path.startswith("/api/") and method == "POST":
             self._allow(self.headers.get("Authorization", ""), f"Bearer {self.server.key}")
@@ -263,8 +281,16 @@ class Handler(BaseHTTPRequestHandler):
             raise _Stop(403, "Not from here.")
 
     def _allow(self, given: str, wanted: str) -> None:
-        if not compare_digest(given.encode(), wanted.encode()):
+        if not _same(given, wanted):
             raise _Stop(403, "Not without the key.")
+
+    def _from_page(self, body: bytes) -> None:
+        """The page never sends its key: it signs each request with it. The answer is signed too,
+        because after this server another program could be on the port."""
+        nonce, _, given = self.headers.get("X-Perch", "").partition(" ")
+        key = self.server.page_key
+        self._allow(given, home.sign(key, f"{self.command} {self.path} {nonce} ".encode() + body))
+        self.signature = home.sign(key, f"answer {nonce}".encode())
 
     def _window(self, name: str, body: bytes) -> None:
         feed = self.server.feed
@@ -333,6 +359,10 @@ class Handler(BaseHTTPRequestHandler):
                     b": still here\n\n" if now == seen else f"data: {now}\n\n".encode()
                 )
                 seen = now
+
+
+def _same(given: str, wanted: str) -> bool:
+    return compare_digest(given.encode(), wanted.encode())
 
 
 def _fields(body: bytes, wanted: Fields) -> dict[str, Any]:

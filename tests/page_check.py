@@ -1,0 +1,973 @@
+"""The page in a real browser, against a real server with made-up windows. It needs Chrome, so it is
+not part of the normal run:
+
+    python3 -m pytest tests/page_check.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import http.server
+import json
+import os
+import socket
+import threading
+import time
+
+import chrome
+import pytest
+from made_up import BAKERY, SCOUT, TOTALS, TRAIL, fill
+from perch import server
+
+pytestmark = pytest.mark.skipif(not chrome.find(), reason="needs Chrome on a Mac or Linux")
+
+GONE = "Perch stopped. This page may be out of date."
+HOW = "! perch open"
+
+
+class Running:
+    """A server that can be stopped, and started again with the same folder and port."""
+
+    def __init__(self) -> None:
+        self.start()
+        fill(self.feed.store)
+        self.feed.page_owner("Sam")
+
+    def start(self) -> None:
+        self.perch = server.Perch(sweep_every=1e9)  # the made-up windows have no process
+        self.feed, self.store = self.perch.feed, self.perch.feed.store
+        self.address = f"http://127.0.0.1:{self.perch.port}/"
+        self.links: list[socket.socket] = []
+        serve = self.perch.finish_request
+
+        def noted(link, address):
+            self.links.append(link)
+            serve(link, address)
+
+        self.perch.finish_request = noted
+        self.thread = threading.Thread(target=self.perch.run, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.perch.stop()
+        self.thread.join(5)
+        assert not self.thread.is_alive()
+        self.cut()  # a real server's process ends, and its open connections with it
+
+    def cut(self) -> None:
+        """Every open connection breaks, as when the computer changes networks."""
+        for link in self.links:
+            with contextlib.suppress(OSError):
+                link.shutdown(socket.SHUT_RDWR)
+        self.links.clear()
+
+    def link(self) -> str:
+        return f"{self.address}#{self.feed.code()['code']}"
+
+    @contextlib.contextmanager
+    def minutes_ago(self, minutes: float):
+        real = self.store.now
+        self.store.now = lambda: real() - minutes * 60
+        yield
+        self.store.now = real
+
+
+@pytest.fixture(scope="session")
+def browser():
+    it = chrome.Chrome()
+    yield it
+    it.close()
+
+
+@pytest.fixture
+def run():
+    it = Running()
+    yield it
+    if it.thread.is_alive():
+        it.stop()
+
+
+@pytest.fixture
+def visit(browser, run):
+    """Opens a page. Afterwards every page must have kept to this computer and logged no error. A
+    test that lets requests fail sets `refusals`, because the browser logs each of those."""
+    pages, me = [], browser.person()
+
+    def opened(url=None, width=1360, height=900, before="", ready="#windows > *"):
+        page = chrome.Page(browser, me)
+        page.refusals = False
+        pages.append(page)
+        page.size(width, height)
+        if before:
+            page.tell("Page.addScriptToEvaluateOnNewDocument", source=before)
+        page.go(url or run.link())
+        if ready:
+            page.until(f"document.querySelector({json.dumps(ready)}) !== null")
+        return page
+
+    yield opened
+    for page in pages:
+        assert page.asked and not [a for a in page.asked if not a.startswith("http://127.0.0.1:")]
+        refused = "Failed to load resource" if page.refusals else None
+        assert [e for e in page.errors if not (refused and e.startswith(refused))] == []
+        page.close()
+
+
+def shows(selector, words):
+    return f"document.querySelector({json.dumps(selector)}).innerText.includes({json.dumps(words)})"
+
+
+def stored(page, where):
+    """Everything in localStorage or sessionStorage. Spreading them into an object gives nothing."""
+    return page.js(f"Object.keys({where}).map((name) => {where}.getItem(name)).join(' ')")
+
+
+def value(page, box="#text"):
+    return page.js(f"document.querySelector({json.dumps(box)}).value")
+
+
+# getting in
+
+
+def test_a_link_lets_one_page_in_and_leaves_the_address_bar(run, visit):
+    link = run.link()
+    page = visit(link)
+    assert page.js("location.href") == run.address
+    page.js("location.reload()")
+    page.until(shows("#windows", "trail"))  # the same tab may come back
+    again = visit(link, ready="")
+    again.until(shows("body", HOW))
+    assert "That link has been used" in again.text() and "trail" not in again.text()
+    again.refusals = True
+
+
+def test_the_key_stays_in_the_tab(run, visit):
+    page, key = visit(), run.perch.page_key
+    page.js("localStorage.setItem('probe', 'seen')")
+    kept = stored(page, "localStorage") + page.js("document.cookie + location.href")
+    assert "seen" in kept and key not in kept
+    assert stored(page, "sessionStorage") == key
+    page.js("location.reload()")
+    page.until(shows("#windows", "trail"))
+    assert page.sent and not [r for r in page.sent if key in json.dumps(r)]
+
+
+def test_without_a_key_it_says_how_to_open_it(run, visit):
+    page = visit(run.address, ready="")
+    page.until(shows("body", HOW))
+    assert "Needs you" not in page.text()
+    assert not [a for a in page.asked if "/api/page/" in a]
+
+
+def test_a_new_link_in_the_same_tab_works(run, visit):
+    page = visit(run.address, ready="")
+    page.until(shows("body", HOW))
+    page.js(f"location.href = {json.dumps(run.link())}")
+    page.until("document.querySelector('#windows') && " + shows("#windows", "trail"))
+
+
+def test_a_page_from_before_a_restart_needs_a_new_link(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("half a thought")
+    run.stop()
+    run.start()
+    page.until(shows("#notice", GONE))
+    assert HOW in page.text("#notice") and value(page) == "half a thought"
+    new = visit()  # the old page must not be in its way
+    run.feed.post(BAKERY, "after the restart")
+    new.until(shows("#posts > *", "after the restart"), 2)
+    time.sleep(1.5)
+    assert page.js("navigator.locks.query().then((all) => all.pending.length)") == 0
+    assert "after the restart" not in page.text()
+    page.js("location.reload()")
+    page.until(f"{shows('body', HOW)} && !{shows('body', 'trail')}", 8)
+    page.refusals = True
+
+
+def test_what_another_program_left_in_the_browser_goes_away(run, visit):
+    """A program that had this port for a moment can leave a service worker, which then answers
+    in Perch's place."""
+    port = run.perch.port
+    run.stop()
+    worker = b"""addEventListener('install', () => skipWaiting());
+      addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+      addEventListener('fetch', (e) => e.respondWith(new Response('<p>not Perch</p>',
+        { headers: { 'Content-Type': 'text/html' } })));"""
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            kind = "text/javascript" if self.path == "/sw.js" else "text/html"
+            self.send_header("Content-Type", kind)
+            self.end_headers()
+            self.wfile.write(worker if self.path == "/sw.js" else b"<p>first</p>")
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), Other) as other:
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        page = visit(run.address, ready="p")
+        page.js("navigator.serviceWorker.register('/sw.js')")
+        page.until("navigator.serviceWorker.controller !== null", 5)
+        other.shutdown()
+    run.start()
+    assert run.perch.port == port
+    first = visit(ready="p")
+    assert first.text() == "not Perch"  # nothing can stop it once
+    time.sleep(2.5)  # the browser looks for a newer worker shortly after each visit
+    visit().until(shows("#windows", "trail"))
+
+
+# what it shows
+
+
+def test_questions_come_first_oldest_on_top(run, visit):
+    page = visit()
+    logos, merge = page.texts("#asks > *")
+    for words in ("trail", "4m", "Two logos are ready. Blue mountain or green boot?"):
+        assert words in logos
+    assert "totals" in merge and "Ready to merge the totals fix." in merge
+    assert "Answer in its window" in logos and "Answer in its window" in merge
+    assert page.js("document.querySelectorAll('#asks input, #asks textarea').length") == 0
+    assert page.js("document.title") == "(2) Perch"
+
+
+def test_a_window_shows_where_it_stands_and_what_is_done_on_a_click(run, visit):
+    page = visit()
+    bakery, trail, totals, scout = page.texts("#windows > *")
+    for words in ("bakery", "Working", "1m", "bakery-site", "New ordering page", "Step 4 of 6"):
+        assert words in bakery
+    assert "Open the pull request" in bakery and "Menu, cart, tests" not in bakery
+    assert "Waiting on you" in trail and "Waiting on you" in totals and "just now" in scout
+    page.click("#windows summary", "bakery")
+    page.until(shows("#windows > *", "Menu, cart, tests"))
+
+
+def test_the_bar_shows_the_steps(run, visit):
+    run.feed.card(TRAIL, job="Read 48 files", step=31, total=48)
+    page = visit()
+    bars = page.js("""[...document.querySelectorAll('#windows > *')].map((card) =>
+      ['past', 'now', 'ahead'].map((kind) => [...card.querySelectorAll('.bar .' + kind)]
+        .reduce((sum, piece) => sum + Number(piece.style.flexGrow), 0)))""")
+    assert bars == [[3, 1, 2], [30, 1, 17], [3, 0, 0], [0, 1, 3]]
+    pieces = "document.querySelectorAll('#windows > :nth-child(2) .bar i').length"
+    assert page.js(pieces) == 3  # forty-eight would be too thin to see
+
+
+def test_the_feed_is_newest_first(run, visit):
+    page = visit()
+    posts = page.texts("#posts > *")
+    assert len(posts) == 7
+    assert "scout" in posts[0] and "PER TILE" in posts[0] and "😂 2" in posts[0]
+    assert "three websites and a dream" in posts[-1] and "14m" in posts[-1]
+
+
+def test_a_long_job_says_when_it_was_last_heard_from(run, visit):
+    with run.minutes_ago(17):
+        run.store.set_state(SCOUT, "idle")
+        run.store.set_state(SCOUT, "working")
+        run.store.set_card(SCOUT, job="Read everything")
+    page = visit()
+    assert "No update for 17 minutes" in page.texts("#windows > *")[3]
+    assert "No update" not in page.texts("#windows > *")[0]
+
+
+def test_a_quiet_feed_says_so(run, visit):
+    for pid in (BAKERY, TRAIL, TOTALS, SCOUT):
+        run.feed.end(pid)
+    run.store._db.execute("DELETE FROM posts")
+    page = visit(ready="#windows")
+    page.until(shows("#asks", "Nothing needs you right now."))
+    page.until(shows("#windows", "No windows are open"))
+    page.until(shows("#posts", "Nothing here yet"))
+    assert page.js("document.title") == "Perch"
+
+
+def test_text_from_a_window_stays_text(run, visit):
+    evil = "<img src=x onerror=hacked=1><i class=evil>hi</i>"
+    run.store.start(900_009, "bad", f"/work/{evil.replace('/', '')}", "bad")
+    run.feed.post(SCOUT, evil)
+    run.feed.card(900_009, job=evil, step=1, total=2, done=evil, next=evil)
+    run.feed.asks(900_009, "box", evil)
+    page = visit()
+    page.click("#windows summary", "bad")
+    page.until(f"{shows('#posts', evil)} && {shows('#asks', evil)}")
+    assert page.text("#windows").count(evil) == 3
+    assert page.js("document.querySelectorAll('#app img, .evil').length") == 0
+    assert page.js("typeof hacked") == "undefined"
+
+
+@pytest.mark.parametrize("width", [1360, 420])
+def test_very_long_words_do_not_widen_the_page(run, visit, width):
+    run.store.start(900_009, "long", "/work/" + "f" * 300, "long")
+    run.feed.post(SCOUT, "x" * 500)
+    run.feed.card(900_009, job="j" * 120, step=1, total=999, done="d" * 400, next="n" * 200)
+    run.feed.asks(900_009, "box", "q" * 500)
+    run.feed.name(TRAIL, "w" * 24)  # the longest name, beside the longest state
+    run.feed.card(TRAIL, next="Add it")
+    page = visit(width=width)
+    page.click("#windows summary", "long")
+    page.until(shows("#windows", "ddd"))
+    wide = """[...document.querySelectorAll('body, body *')].filter((n) => {
+      const box = n.getBoundingClientRect();
+      return box.width && (box.right > innerWidth + 1 || box.left < -1);
+    }).map((n) => n.outerHTML.slice(0, 80))"""
+    assert page.js(wide) == []
+    page.js("document.querySelector('#posts').lastElementChild.scrollIntoView()")
+    assert page.js(wide) == []
+    assert page.js("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "שלום עולם 🎉",
+        "a & b < c > d \"e\" 'f' $g %h",
+        "\U0001f469\u200d\U0001f467 \U0001f3f3\ufe0f\u200d\U0001f308 \U0001f1f3\U0001f1ff",
+    ],
+)
+def test_other_alphabets_signs_and_joined_emoji_arrive_whole(run, visit, text):
+    run.feed.post(SCOUT, text)
+    page = visit()
+    assert text in page.texts("#posts > *")[0]
+
+
+# staying current
+
+
+def test_a_change_shows_by_itself_and_disturbs_nothing(run, visit):
+    page = visit()
+    page.click("#windows summary", "scout")
+    page.until(shows("#windows", "Read the first one"))
+    page.click("#text")
+    page.type("half a thou")
+    run.feed.post(BAKERY, "fresh bread 🥖")
+    run.feed.card(SCOUT, next="Write it up")
+    page.until(shows("#posts > *", "fresh bread"), 1)
+    page.until(shows("#windows", "Write it up"), 1)
+    assert "Read the first one" in page.text("#windows")  # still open
+    assert page.js("document.activeElement.id") == "text" and value(page) == "half a thou"
+    page.js(
+        """getSelection().selectAllChildren(document.querySelector('#posts > :last-child p'))"""
+    )
+    run.feed.post(BAKERY, "and rolls")
+    page.until(shows("#posts > *", "and rolls"), 1)
+    assert page.js("String(getSelection())").startswith("Good morning.")  # to copy it
+
+
+def test_a_button_in_use_survives_a_change(run, visit):
+    """Someone on the keyboard must not be thrown back to the top by a post arriving."""
+    page = visit()
+    page.js(
+        "[...document.querySelectorAll('#posts button')].find((b) => "
+        "b.innerText.includes('🎉')).focus()"
+    )
+    run.feed.react(TOTALS, 6, "🎉")
+    page.until(
+        "[...document.querySelectorAll('#posts button')].some((b) => b.innerText.includes('🎉 2'))"
+    )
+    assert page.js("document.activeElement.matches('button') && document.activeElement.innerText")
+    assert "🎉 2" in page.js("document.activeElement.innerText")
+
+
+def test_clearing_a_card_from_the_keyboard_leads_to_the_next(run, visit):
+    page = visit()
+    page.js("document.querySelector('#asks button').focus()")
+    page.press("Enter")
+    page.until("document.querySelectorAll('#asks > *').length === 1")
+    label = "document.activeElement.getAttribute('aria-label')"
+    assert page.js(label) == "Clear the card from totals"
+
+
+def test_ages_move_on_without_any_news(run, visit):
+    page = visit(
+        before="{ const real = Date.now; window.later = 0; "
+        "Date.now = () => real() + window.later; }"
+    )
+    assert "4m" in page.texts("#asks > *")[0]
+    page.js("window.later = 3 * 60_000")
+    page.until(shows("#asks > *", "7m"), 12)
+
+
+def test_it_says_when_perch_is_gone(run, visit):
+    page = visit()
+    assert not page.js("document.querySelector('#notice').innerText")
+    run.stop()
+    page.until(shows("#notice", GONE))
+    assert HOW in page.text("#notice")
+    faded = "parseFloat(getComputedStyle(document.querySelector('#app')).opacity)"
+    page.until(f"{faded} < 0.6")
+    page.click("#text")
+    page.type("anyone there?")
+    page.press("Enter")
+    page.until(shows("#compose", "Nothing was sent."))
+    assert value(page) == "anyone there?"
+    page.refusals = True
+
+
+def test_a_broken_connection_comes_back_by_itself(run, visit):
+    pages = [visit() for _ in range(2)]
+    for n in range(3):  # more often than there are pages to take the line over
+        run.cut()
+        run.feed.post(BAKERY, f"still here {n}")
+        for page in pages:
+            page.until(shows("#posts > *", f"still here {n}"), 5)
+    for page in pages:
+        page.until("!document.querySelector('#notice').innerText")
+        posts = page.texts("#posts > *")
+        assert len(posts) == len(set(posts)) == 10
+        page.refusals = True
+
+
+def test_a_longer_break_shows_and_ends(run, visit, monkeypatch):
+    page = visit()
+
+    def hang_up(self):
+        raise ConnectionResetError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server.Handler, "_route", hang_up)
+        run.cut()
+        page.until(shows("#notice", GONE))
+    page.until("!document.querySelector('#notice').innerText", 8)
+    page.until("getComputedStyle(document.querySelector('#app')).opacity === '1'")
+    run.feed.post(BAKERY, "and on it goes")
+    page.until(shows("#posts > *", "and on it goes"), 2)
+    page.refusals = True
+
+
+FASTER = """{ const wait = setTimeout, limit = AbortSignal.timeout;
+window.setTimeout = (run, ms) => wait(run, ms > 20_000 ? 700 : ms);
+AbortSignal.timeout = () => limit.call(AbortSignal, 400); }"""
+
+
+@pytest.mark.parametrize("from_the_start", [True, False])
+def test_a_line_that_went_silent_is_opened_again(run, visit, monkeypatch, from_the_start):
+    next_change, silent = run.feed.next_change, []
+
+    def once_silent(seen, wait):
+        if (seen < 0) == from_the_start and not silent:
+            silent.append(True)
+            time.sleep(6)
+        return next_change(seen, wait)
+
+    monkeypatch.setattr(run.feed, "next_change", once_silent)
+    page = visit(before=FASTER)
+    run.feed.post(BAKERY, "can you hear me?")
+    page.until(shows("#posts > *", "can you hear me?"), 3)
+    page.refusals = True
+
+
+def test_a_server_that_hangs_counts_as_gone(run, visit, monkeypatch):
+    page = visit(before=FASTER)
+    monkeypatch.setattr(server.Handler, "_route", lambda self: time.sleep(3))
+    monkeypatch.setattr(run.feed, "next_change", lambda seen, wait: time.sleep(3) or seen)
+    run.feed._touch()
+    page.until(shows("#notice", GONE), 10)
+    page.refusals = True
+
+
+@pytest.mark.parametrize("trick", ["makes something up", "passes it on to the real Perch"])
+def test_a_stranger_on_the_port_gets_nothing(run, visit, trick):
+    """Not from an open page, and not from the next one when Perch is back on the port: the
+    browser would use a connection again that it still has."""
+    old, port = visit(), run.perch.port
+    seen, links, closed = [], [], []
+    run.stop()
+
+    def reply_to(data: bytes) -> bytes:
+        if trick == "makes something up" or not run.thread.is_alive():
+            size = b"" if len(seen) % 2 else b"Content-Length: 9\r\n"  # or a line that stays open
+            return b"HTTP/1.1 200 OK\r\nX-Perch: made-up\r\n%s\r\ndata: 1\n\n" % size
+        with socket.create_connection(("127.0.0.1", port)) as real:
+            real.sendall(data)
+            return real.recv(65536)
+
+    def talk(link):
+        with contextlib.suppress(OSError):
+            while data := link.recv(65536):
+                seen.append(data)
+                link.sendall(reply_to(data))
+        closed.append(link)
+
+    def answer(stranger):
+        while not leaves.is_set():
+            with contextlib.suppress(socket.timeout):
+                links.append(stranger.accept()[0])
+                threading.Thread(target=talk, args=(links[-1],), daemon=True).start()
+
+    leaves = threading.Event()
+    with socket.create_server(("127.0.0.1", port)) as stranger:
+        stranger.settimeout(0.1)
+        listening = threading.Thread(target=answer, args=(stranger,))
+        listening.start()
+        old.until(shows("#notice", GONE), 8)
+        old.click("#text")
+        old.type("hello?")
+        old.press("Enter")
+        old.until(shows("#compose", "Nothing was sent."))
+        end = time.monotonic() + 10
+        while (len(seen) < 2 or not closed) and time.monotonic() < end:
+            time.sleep(0.05)
+        leaves.set()
+        listening.join()
+    assert closed  # the page doesn't leave the line open that it didn't believe
+    before = len(seen)
+    run.start()
+    assert before >= 2 and run.perch.port == port  # and the stranger still holds its connections
+    new = visit()
+    run.feed.post(BAKERY, "only for Sam")
+    new.until(shows("#posts > *", "only for Sam"), 5)
+    new.click("#text")
+    new.type("a secret plan")
+    new.press("Enter")
+    new.until(shows("#posts > *", "a secret plan"), 5)
+    assert all(data.startswith(b"GET /api/page/live ") for data in seen)
+    assert GONE in old.text("#notice")
+    for link in links:
+        link.close()
+    old.refusals = True
+    new.refusals = True
+
+
+def test_many_pages_at_once_all_stay_current(run, visit):
+    """A browser allows six connections to one address, and each `! perch open` opens a page."""
+    pages = [visit() for _ in range(8)]
+    run.feed.post(BAKERY, "to all of you")
+    for page in pages:
+        page.until(shows("#posts > *", "to all of you"), 3)
+    pages[0].js("window.stop(); location.replace('about:blank')")  # the first one goes away
+    pages[0].until("location.href === 'about:blank'")
+    run.feed.post(BAKERY, "still there?")
+    for page in pages[1:]:
+        page.until(shows("#posts > *", "still there?"), 5)
+    pages[0].asked = ["http://127.0.0.1:"]
+
+
+def test_every_open_page_says_when_perch_is_gone(run, visit):
+    pages = [visit() for _ in range(3)]
+    run.stop()
+    for page in pages:
+        page.until(shows("#notice", GONE))
+        page.refusals = True
+
+
+# writing
+
+
+def test_a_post_goes_to_everyone(run, visit):
+    run.store.set_state(SCOUT, "idle")
+    page = visit()
+    page.click("#text")
+    page.type("coffee break ☕")
+    page.press("Enter")
+    page.until(shows("#posts > *", "coffee break ☕"))
+    post = run.store.posts(limit=1)[0]
+    assert post["owner"] and post["to"] == ["bakery", "trail", "totals", "scout"]
+    assert value(page) == "" and "You" in page.texts("#posts > *")[0]
+
+
+def test_a_post_shows_who_has_not_had_it_yet(run, visit):
+    run.feed.page_post("tea?")
+    page = visit()
+    page.until(shows("#posts > *", "Not seen yet: bakery, trail, totals, scout"))
+    for pid in (BAKERY, TRAIL, SCOUT):
+        run.store.take(pid)
+        run.store.arrived(pid)
+    run.feed._touch()
+    page.until(shows("#posts > *", "Not seen yet: totals"))
+    run.feed.end(TOTALS)
+    page.until("!" + shows("#posts > *", "Not seen yet"))
+    assert "totals closed before it arrived" in page.texts("#posts > *")[0]
+
+
+def test_a_refused_post_says_why_and_keeps_the_text(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("@nobody hello")
+    page.press("Enter")
+    page.until(shows("#compose", "No window here is called @nobody."))
+    assert value(page) == "@nobody hello"
+    page.js("document.querySelector('#text').select()")
+    page.type("x" * 501)
+    assert "501 of 500" in page.text("#compose")
+    page.press("Enter")
+    page.until(shows("#compose", "That is 501 characters."))
+    page.js("document.querySelector('#text').select()")
+    page.type("short")
+    page.press("Enter")
+    page.until(shows("#posts > *", "short"))
+    assert "characters" not in page.text("#compose")
+    assert len(run.store.posts()) == 8
+    page.refusals = True
+
+
+def test_a_huge_paste_is_refused_in_words(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("x" * 200_000)
+    page.press("Enter")
+    page.until(shows("#compose", "That is too much at once."))
+    assert len(value(page)) == 200_000
+    assert not page.js("document.querySelector('#notice').innerText")
+    page.refusals = True
+
+
+def test_two_quick_enters_post_once(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("only once")
+    page.js("""{ const enter = () => document.querySelector('#text').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      enter(); enter(); }""")
+    page.until(shows("#posts > *", "only once"))
+    time.sleep(0.3)
+    assert [p["text"] for p in run.store.posts()].count("only once") == 1
+
+
+def test_typing_on_while_a_post_is_sent_loses_nothing(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("first")
+    page.js("""document.querySelector('#compose').requestSubmit();
+      document.querySelector('#text').value += ' and more'""")
+    page.until(shows("#posts > *", "first"))
+    time.sleep(0.2)
+    assert value(page) == "first and more"
+
+
+def test_enter_that_only_ends_a_word_does_not_post(run, visit):
+    """Japanese, Chinese and Korean are typed in steps, and Enter ends a step."""
+    page = visit()
+    page.click("#text")
+    page.type("こんにちは")
+    page.js("""document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))""")
+    time.sleep(0.3)
+    assert value(page) == "こんにちは" and len(run.store.posts()) == 7
+
+
+def test_an_at_sign_offers_the_windows_names(run, visit):
+    page = visit()
+    page.click("#text")
+    page.type("please, @t")
+    page.until("document.querySelectorAll('#names [role=option]').length === 2")
+    assert [t.split()[-1] for t in page.texts("#names [role=option]")] == ["trail", "totals"]
+    page.press("ArrowDown")
+    assert "totals" in page.text("#names [aria-selected=true]")
+    page.press("Enter")
+    assert value(page) == "please, @totals "
+    page.type("and @tr")
+    page.press("Escape")
+    assert page.js("document.querySelector('#names').hidden")
+    page.press("Enter")  # the list is closed, so this posts, and the server knows no @tr
+    page.until(shows("#compose", "called @tr."))
+    page.type("a")
+    page.click("#names [role=option]", "trail")
+    assert value(page) == "please, @totals and @trail "
+    assert page.js("document.activeElement.id") == "text"
+    page.type("look here")
+    page.press("Enter")
+    page.until(shows("#posts > *", "look here"))
+    assert run.store.posts(limit=1)[0]["to"] == ["trail", "totals"]
+    page.refusals = True
+
+
+def test_a_long_post_grows_the_box(run, visit):
+    page = visit()
+    height = "document.querySelector('#text').offsetHeight"
+    small = page.js(height)
+    page.click("#text")
+    page.type("word " * 60)
+    assert page.js(height) > small * 2
+    page.press("Enter")
+    page.until("!document.querySelector('#text').value")
+    assert page.js(height) == small
+
+
+# reactions, cards and switches
+
+
+def test_a_reaction_goes_on_and_off(run, visit):
+    page = visit()
+    page.click("#posts > :nth-child(2) button", "🎉 3")
+    page.until(shows("#posts > :nth-child(2)", "🎉 4"))
+    assert page.js("document.querySelector('#posts > :nth-child(2) [aria-pressed=true]') !== null")
+    page.click("#posts > :nth-child(2) button", "🎉 4")
+    page.until(shows("#posts > :nth-child(2)", "🎉 3"))
+
+
+def test_a_new_reaction_can_be_picked(run, visit):
+    page = visit()
+    page.click("#posts > :first-child [aria-label='Add a reaction']")
+    page.click("#posts > :first-child button", "👀")
+    page.until(shows("#posts > :first-child", "👀 1"))
+    assert run.store.posts(limit=1)[0]["reactions"][-1] == {"emoji": "👀", "count": 1, "mine": True}
+
+
+def test_every_offered_reaction_is_one_perch_accepts(run, visit):
+    page = visit()
+    page.click("#posts > :first-child [aria-label='Add a reaction']")
+    offered = page.texts("#posts > :first-child .pick button")
+    assert len(offered) >= 6
+    for emoji in offered:
+        run.feed.react(BAKERY, 7, emoji)
+
+
+def test_a_question_can_be_cleared(run, visit):
+    page = visit()
+    page.click("#asks > :first-child button", "Clear")
+    page.until("document.querySelectorAll('#asks > *').length === 1")
+    assert "totals" in page.text("#asks") and page.js("document.title") == "(1) Perch"
+
+
+def test_a_paused_chat_can_go_on(run, visit):
+    for n in range(4):
+        run.feed.post(BAKERY if n % 2 else TRAIL, f"@{'trail' if n % 2 else 'bakery'} ping {n}")
+    page = visit()
+    run.feed.post(TRAIL, "@bakery one too many")
+    page.until("document.querySelectorAll('#asks > *').length === 3")
+    card = page.texts("#asks > *")[2]
+    assert "bakery" in card and "trail" in card and "Answer in its window" not in card
+    assert "On hold for bakery" in page.texts("#posts > *")[0]
+    page.click("#asks button", "Let them continue")
+    page.until("document.querySelectorAll('#asks > *').length === 2")
+    assert not run.store.posts(limit=1)[0]["held"]
+
+
+def test_a_window_can_be_made_private_and_back(run, visit):
+    page = visit()
+    page.click("#windows summary", "scout")
+    page.click("#windows > :nth-child(4) [role=switch]")
+    page.until("!" + shows("#windows > :nth-child(4)", "Compare three map services"))
+    card = page.texts("#windows > *")[3]
+    assert "scout" in card and "Private" in card and "map-research" not in card
+    assert run.store.window(SCOUT)["private"]
+    page.click("#windows > :nth-child(4) [role=switch]")
+    page.until(shows("#windows > :nth-child(4)", "Compare three map services"))
+
+
+def test_a_private_windows_question_shows_only_that_it_waits(run, visit):
+    run.feed.private(TRAIL, True)
+    page = visit()
+    card = page.texts("#asks > *")[0]
+    assert "trail" in card and "logos" not in card and "Answer in its window" in card
+
+
+# old posts
+
+
+def test_search_finds_old_posts(run, visit):
+    with run.minutes_ago(3000):
+        run.store.post(SCOUT, "the needle is here")
+        for n in range(120):
+            run.store.post(SCOUT, f"hay {n}")
+    page = visit()
+    assert "needle" not in page.text("#posts")
+    page.click("#query")
+    page.type("needle")
+    page.until("document.querySelectorAll('#posts > *').length === 1")
+    assert "the needle is here" in page.text("#posts")
+    run.feed.post(BAKERY, "nothing to do with it")
+    run.feed.post(BAKERY, "another needle")
+    page.until("document.querySelectorAll('#posts > *').length === 2")
+    assert "another needle" in page.texts("#posts > *")[0]
+    run.feed.post(BAKERY, "don't lose it: 50% & more?")
+    page.js("document.querySelector('#query').select()")
+    page.type("don't lose it: 50% & m")
+    page.until(shows("#posts > :only-child", "don't lose it"))
+    page.js("document.querySelector('#query').select()")
+    page.type("no such words")
+    page.until(shows("#posts", "No post has “no such words”"))
+    page.js("document.querySelector('#query').select()")
+    page.type(" ")
+    page.until("document.querySelectorAll('#posts > *').length === 100")
+
+
+def test_older_posts_come_on_request_until_there_are_none(run, visit):
+    run.store._db.execute("DELETE FROM posts")
+    for n in range(170):
+        run.store.post(SCOUT, f"number {n}.")
+    page = visit()
+    count = "document.querySelectorAll('#posts > *').length"
+    assert page.js(count) == 100
+    page.click("#older")
+    page.until(f"{count} === 150")
+    run.feed.post(BAKERY, "a new one meanwhile")
+    page.until(f"{count} === 151")
+    page.click("#older")
+    page.until(f"{count} === 171")
+    page.until("document.querySelector('#older').hidden")
+    posts = page.texts("#posts > *")
+    numbers = [int(p.split("number ")[1].split(".")[0]) for p in posts[1:]]
+    assert numbers == list(range(169, -1, -1))
+
+
+def test_reading_old_posts_is_not_interrupted_by_new_ones(run, visit):
+    for n in range(30):
+        run.store.post(SCOUT, f"number {n}.")
+    page = visit()
+    page.js(
+        "[...document.querySelectorAll('#posts > *')].find((n) => "
+        "n.innerText.includes('number 5.')).scrollIntoView({ behavior: 'instant' })"
+    )
+    where = (
+        "0 + Math.round([...document.querySelectorAll('#posts > *')].find((n) => "
+        "n.innerText.includes('number 5.')).getBoundingClientRect().top)"
+    )
+    before = page.js(where)
+    run.feed.post(BAKERY, "news " * 40)
+    page.until(shows("#posts > *", "news news"))
+    time.sleep(0.2)
+    assert abs(page.js(where) - before) <= 1
+
+
+# the owner's name, and alerts
+
+
+def test_the_first_visit_asks_for_a_name(run, visit):
+    run.store._db.execute("DELETE FROM meta WHERE key = 'owner'")
+    page = visit()
+    assert "What should your windows call you?" in page.text()
+    page.click("#owner")
+    page.type("Al")
+    run.feed.post(BAKERY, "meanwhile")
+    page.until(shows("#posts > *", "meanwhile"))
+    assert value(page, "#owner") == "Al"
+    page.type("ex")
+    page.press("Enter")
+    page.until("!" + shows("body", "What should your windows call you?"))
+    assert run.store.owner == "Alex" and "Alex" in run.feed._rules(run.store.window(SCOUT))
+    page.js("location.reload()")
+    page.until("document.querySelector('#windows > *') !== null")
+    assert "What should your windows call you?" not in page.text()
+
+
+def test_the_name_can_be_changed(run, visit):
+    page = visit()
+    assert "Sam" in page.text("#settings")
+    page.click("#settings button", "Change")
+    page.js("document.querySelector('#owner').select()")
+    page.type("password=hunter2abc")
+    page.press("Enter")
+    page.until(shows("#hello", "looks like it contains"))
+    page.js("document.querySelector('#owner').select()")
+    page.type("Captain")
+    page.press("Enter")
+    page.until(shows("#settings", "Captain"))
+    assert run.store.owner == "Captain"
+    page.refusals = True
+
+
+# Stands in for the system's alerts, which a headless browser can't show.
+ALERTS = """window.shown = []; window.closed_ = 0; window.asked = 0; window.answer = 'granted';
+window.Notification = class { static permission = localStorage.alerts ? 'granted' : 'default';
+  static async requestPermission() { asked++; return Notification.permission = answer; }
+  constructor(title, more = {}) { shown.push([title, more]); }
+  close() { closed_++; } };"""
+
+
+def test_alerts_name_the_window_and_never_the_question(run, visit):
+    page = visit(before=ALERTS)
+    run.feed.asks(SCOUT, "box", "Is the secret plan ready?")
+    page.until("document.querySelectorAll('#asks > *').length === 3")
+    assert page.js("shown.length + asked") == 0  # nobody asked for alerts
+    page.click("#alerts")
+    page.until("shown.length === 1")  # it says that they are on
+    run.feed.moved(SCOUT, ["box"])
+    page.until("document.querySelectorAll('#asks > *').length === 2")
+    run.feed.asks(SCOUT, "box", "Is the secret plan ready?")
+    page.until("shown.length === 2")
+    alert = page.js("JSON.stringify(shown[1])")
+    assert "scout" in alert and "secret" not in alert and "ready" not in alert
+    run.feed.post(SCOUT, "unrelated")
+    page.until(shows("#posts > *", "unrelated"))
+    assert page.js("shown.length") == 2 and page.js("closed_") == 0  # once for each question
+    run.feed.moved(SCOUT, ["box"])
+    page.until("closed_ === 1")  # an answered question leaves no alert behind
+    page.js("location.reload()")
+    page.until("document.querySelector('#asks > *') !== null")
+    time.sleep(0.2)
+    assert page.js("shown.length") == 0  # the two that were there before are not new
+    page.click("#alerts")
+    run.feed.asks(BAKERY, "plan", "Another one")
+    page.until(shows("#asks", "Another one"))
+    assert page.js("shown.length") == 0
+
+
+def test_alerts_that_the_browser_blocks_are_not_shown_as_on(run, visit):
+    page = visit(before=ALERTS + "window.answer = 'denied';")
+    page.click("#alerts")
+    page.until(shows("#alerts", "blocked"))
+    assert page.js("document.querySelector('#alerts').getAttribute('aria-checked')") == "false"
+
+
+# for everyone
+
+
+def test_it_works_with_the_keyboard_alone(run, visit):
+    page = visit()
+    seen = []
+    for _ in range(60):
+        page.press("Tab")
+        spot = page.js("""(() => {
+          const n = document.activeElement, look = getComputedStyle(n);
+          const box = n.getBoundingClientRect();
+          if (n === document.body) return null;
+          return { what: n.id || n.innerText || n.getAttribute('aria-label') || n.outerHTML,
+            ring: look.outlineStyle !== 'none' && parseFloat(look.outlineWidth) >= 2,
+            seen: box.width > 0 && parseFloat(look.opacity) > 0.9 };
+        })()""")
+        if spot is None:
+            break
+        seen.append(spot)
+    names = " | ".join(s["what"] for s in seen)
+    for wanted in ("Clear", "bakery", "alerts", "text", "Post", "query", "😂 2"):
+        assert wanted in names, names
+    assert [s for s in seen if not (s["ring"] and s["seen"])] == []
+    page.js("document.querySelector('#asks button').focus()")
+    page.press("Enter")
+    page.until("document.querySelectorAll('#asks > *').length === 1")
+    page.js("document.querySelector('#windows summary').focus()")
+    page.press(" ")
+    page.until(shows("#windows > *", "Menu, cart, tests"))
+
+
+def test_every_control_has_a_name(run, visit):
+    page = visit()
+    page.click("#windows summary", "bakery")
+    page.click("#posts [aria-label='Add a reaction']")
+    tree = page.tell("Accessibility.getFullAXTree")["nodes"]
+    controls = {"button", "textbox", "searchbox", "switch", "option", "DisclosureTriangle"}
+    named = [
+        (node["role"]["value"], node.get("name", {}).get("value", ""))
+        for node in tree
+        if not node.get("ignored") and node.get("role", {}).get("value") in controls
+    ]
+    assert len(named) > 15 and not [n for n in named if not n[1].strip()]
+
+
+def test_nothing_moves_for_people_who_asked_for_that(run, visit):
+    moving = "document.getAnimations().length"
+    page = visit()
+    run.feed.post(BAKERY, "hop")
+    page.until(f"{shows('#posts > *', 'hop')} && {moving}", 2)
+    page.tell(
+        "Emulation.setEmulatedMedia",
+        features=[{"name": "prefers-reduced-motion", "value": "reduce"}],
+    )
+    page.until(f"!{moving}")
+    page.js("window.moved = 0; setInterval(() => { moved += document.getAnimations().length }, 5)")
+    run.feed.post(BAKERY, "no hop please")
+    page.until(shows("#posts > *", "no hop please"))
+    time.sleep(0.3)
+    assert page.js("moved") == 0
+
+
+@pytest.mark.skipif("PERCH_SHOTS" not in os.environ, reason="set PERCH_SHOTS to a folder")
+@pytest.mark.parametrize(("width", "height"), [(1360, 900), (420, 900)])
+def test_take_pictures(run, visit, width, height):
+    page = visit(width=width, height=height)
+    page.shot(f"{os.environ['PERCH_SHOTS']}/page-{width}.png")

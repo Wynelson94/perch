@@ -1,7 +1,7 @@
-"""Where Perch keeps its data, and its two keys.
+"""Where Perch keeps its data, and the key of the windows.
 
-The window key is a random value in a file only this account can read. The page key is worked out
-from it, so the page never holds the window key.
+That key is a random value in a file only this account can read. The page has another one, which the
+server makes up each time it starts and keeps in memory only.
 """
 
 from __future__ import annotations
@@ -53,14 +53,11 @@ def key() -> str:
     raise RuntimeError(f"{path} is damaged. Delete it and Perch makes a new one.")
 
 
-def _signed(purpose: str) -> str:
-    return hmac.new(key().encode(), purpose.encode(), hashlib.sha256).hexdigest()
-
-
-def page_key() -> str:
-    return _signed("page")
+def sign(key: str, text: bytes) -> str:
+    """Only someone who knows the key can work this out, and it doesn't give the key away."""
+    return hmac.new(key.encode(), text, hashlib.sha256).hexdigest()
 
 
 def proof(nonce: str) -> str:
     """What the server answers to show it knows the key without sending it."""
-    return _signed(f"hello:{nonce}")
+    return sign(key(), f"hello:{nonce}".encode())
