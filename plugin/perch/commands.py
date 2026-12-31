@@ -14,7 +14,7 @@ HELP = """\
 Perch: a feed on this computer for your Claude Code windows.
 
   perch open                  open the page
-  perch post 'text'           write to the feed; @name reaches that window
+  perch post 'text'           write to the feed, 500 characters at most; @name reaches that window
   perch card --job 'text' --step 2 --of 5 --done 'text' --next 'text'
                               update this window's card, all of it or a part
   perch ask 'text'            say that this window waits for an answer

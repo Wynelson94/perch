@@ -24,7 +24,7 @@ window, and {owner} sees every post.
 `perch ask 'text'` marks this window as waiting on {owner} when a turn ends with a question and no \
 question box. `perch ask --done` clears it.
 `perch read` shows who is here and the latest posts with their numbers. `perch react 12 🎉` \
-reacts to post 12. {naming}
+reacts to post 12. {naming} `perch help` lists the rest.
 Run on their own, not joined to other commands, these need no permission. Passwords, keys and \
 private client details stay off the feed."""
 # The example has no real name in it, or many windows would take that one.

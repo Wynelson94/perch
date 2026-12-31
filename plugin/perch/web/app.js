@@ -11,13 +11,15 @@ const ANSWER = { // what to do about a card from a window
 };
 const POSTS = { // when posts don't reach a window by themselves
   typing: 'Gets posts only when you type there.',
-  never: 'Gets no posts until Perch hears from it.',
+  never: 'Gets posts once you type something there.',
 };
 const REACTIONS = ['👍', '🎉', '😂', '👏', '❤️', '👀', '🙏', '🔥'];
 const POST_MAX = 500;
 const TOP = 100; // posts the server sends by itself
 const MORE = 50; // posts for each "Show older"
 const QUIET = 40_000; // the server says something every 15 seconds, so after this it hangs
+const PATIENCE = 10_000; // a question gets no alert while someone may be answering it already
+const REACH = 500; // for so long a click can still be meant for a card that just went away
 
 const ONLY_HERE = { redirect: 'error', cache: 'no-store' }; // for every request
 
@@ -185,17 +187,20 @@ function setLost(on) {
 }
 
 /** Do what was clicked or typed. When it can't be done, say why in `problem`. */
-async function act(path, body, problem = $('compose').querySelector('.problem')) {
+async function act(path, body, problem = $('notice')) {
+  const say = (words) => {
+    if (problem !== $('notice') || !lost) problem.textContent = words; // that bar says it already
+  };
   try {
     if (!connected) throw new Refused('Perch stopped. Nothing was sent.');
     await call(path, body);
-    problem.textContent = '';
+    say('');
     return true;
   } catch (e) {
     const unsure = body.once
       ? 'No answer from Perch. You can send it again. It will not be posted twice.'
       : 'No answer from Perch. Check whether it worked before you try again.';
-    problem.textContent = e instanceof Refused ? e.message : unsure;
+    say(e instanceof Refused ? e.message : unsure);
     return false;
   }
 }
@@ -256,6 +261,7 @@ function drawAges() {
 
 const drawn = new WeakMap(); // element: what it shows
 let hop = false; // new cards and posts hop in; not when a list is first filled
+let moved = -Infinity; // when a card last left "Needs you", and the ones below it moved up
 
 /** Make a list show these items. What didn't change keeps its element. What did change gets a new
  *  one in the same place, still open if it was open and still in use if it was in use. */
@@ -275,12 +281,21 @@ function keep(list, items, build, empty) {
   });
   const stay = new Set(nodes);
   const gone = [...list.children].filter((node) => !stay.has(node));
-  const inUse = gone.some((node) => node.contains(document.activeElement));
+  const used = gone.find((node) => node.contains(document.activeElement));
+  let next = used;
+  while (next && !stay.has(next)) next = next.nextElementSibling;
   gone.forEach((node) => node.remove());
+  if (gone.length && list === $('asks')) moved = performance.now();
   nodes.forEach((node, i) => {
     if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null);
   });
-  if (inUse) (list.querySelector('[data-does]') ?? list).focus({ preventScroll: true });
+  if (used) settle(next ?? list.lastElementChild);
+}
+
+/** Put the cursor on a card, not on a button in it: a key that is still down would press it. */
+function settle(card) {
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
 }
 
 function replace(had, node) {
@@ -300,12 +315,20 @@ function replace(had, node) {
 
 let known = null; // the questions seen so far; only a new one raises an alert
 
+const late = (event) => performance.now() - moved < REACH && event.stopPropagation();
+$('asks').addEventListener('click', late, true);
+
 function draw(next) {
   hop = state !== null;
   state = next;
   $('app').hidden = false;
   document.title = state.asks.length ? `(${state.asks.length}) Perch` : 'Perch';
-  keep($('asks'), state.asks, askCard, 'Nothing needs you right now.');
+  const windows = new Map(state.windows.map((win) => [win.id, win]));
+  const asks = state.asks.map((ask) => {
+    const { folder, job } = windows.get(ask.window?.id) ?? {};
+    return { ...ask, folder, job };
+  });
+  keep($('asks'), asks, askCard, 'Nothing needs you right now.');
   keep(
     $('windows'),
     state.windows,
@@ -324,7 +347,14 @@ function askCard(ask) {
   return el(
     'article',
     { className: 'ask' },
-    el('div', { className: 'top' }, el('b', {}, from), age(ask.at)),
+    el(
+      'div',
+      { className: 'top' },
+      el('b', {}, from),
+      el('span', { className: 'folder small dim' }, ask.folder),
+      age(ask.at),
+    ),
+    ask.job && el('p', { className: 'small dim', dir: 'auto' }, ask.job),
     el('p', { dir: 'auto' }, ask.text || 'Waiting on you.'),
     el(
       'div',
@@ -342,17 +372,18 @@ function windowCard(win) {
   const things = `${running} ${running === 1 ? 'thing' : 'things'}`;
   const does = running && win.state === 'idle' ? `Idle, ${things} running` : STATES[win.state];
   const about = win.stale_minutes
-    ? [el('span', { className: 'late' }, `No update for ${win.stale_minutes} minutes`)]
-    : [win.private && 'Private · ', does, win.card_at && ' · '];
-  if (!win.stale_minutes && win.card_at) about.push(age(win.card_at));
-  const where = [
-    typeof step === 'number' && `Step ${step}${total ? ` of ${total}` : ''}.`,
-    win.next && `Next: ${win.next}`,
-  ].filter((part) => part);
+    ? [el('span', { className: 'late' }, `No update for ${spell(win.stale_minutes)}`)]
+    : [win.private && 'Private · ', does];
+  const stand = [];
+  if (typeof step === 'number') stand.push(`Step ${step}${total ? ` of ${total}` : ''}`);
+  if (win.card_at && !win.stale_minutes) {
+    stand.push(stand.length && ' · ', 'updated ', age(win.card_at));
+  }
   const flip = () => act('private', { id, on: !win.private });
+  const quiet = win.state === 'idle' && !job && !POSTS[win.posts];
   return el(
     'article',
-    { className: 'window' },
+    { className: quiet ? 'window quiet' : 'window' },
     el(
       'details',
       {},
@@ -372,7 +403,8 @@ function windowCard(win) {
           ),
           job && el('span', { dir: 'auto' }, job),
           total && typeof step === 'number' && bar(emoji, step, total, win.state === 'working'),
-          where.length && el('span', { className: 'small dim', dir: 'auto' }, where.join(' ')),
+          stand.length && el('span', { className: 'small dim' }, ...stand),
+          win.next && el('span', { className: 'small dim', dir: 'auto' }, `Next: ${win.next}`),
           POSTS[win.posts] && el('span', { className: 'small dim' }, POSTS[win.posts]),
         ),
       ),
@@ -380,11 +412,19 @@ function windowCard(win) {
         'div',
         { className: 'more small' },
         !win.private && el('p', { dir: 'auto' }, el('b', {}, 'Done: '), win.done || 'nothing yet'),
-        button('private', 'Private', flip, { role: 'switch', 'aria-checked': String(win.private) }),
-        el('p', { className: 'dim' }, 'A private window shows only its name and state.'),
+        button('private', 'Private', flip, {
+          role: 'switch',
+          'aria-checked': String(win.private),
+          'aria-label': `Private, ${win.name}`,
+        }),
+        el('p', { className: 'dim' }, 'A private window shows only its name and state, no posts.'),
       ),
     ),
   );
+}
+
+function spell(minutes) {
+  return minutes < 120 ? `${minutes} minutes` : `${Math.floor(minutes / 60)} hours`;
 }
 
 /** Up to twenty steps get a piece each; more would be too thin to see. */
@@ -459,8 +499,7 @@ $('again').querySelector('button').onclick = switchAlerts;
 
 const raised = new Map(); // alerts still showing, by question
 
-/** An alert can show on a locked screen, so it names the window and never the question. It goes
- *  away when the question does. */
+/** Only what stays open for a while gets an alert, and the alert goes away with the question. */
 function raiseAlerts() {
   const fresh = known && state.asks.filter((ask) => !known.has(ask.id));
   known = new Set(state.asks.map((ask) => ask.id));
@@ -470,12 +509,15 @@ function raiseAlerts() {
       raised.delete(id);
     }
   }
-  if (!fresh?.length || $('alerts').hidden || !alertsOn()) return;
-  for (const { id, kind, window: win } of fresh) {
-    const news = kind === 'stopped' ? 'stopped' : 'is waiting on you';
-    const title = win && kind in ANSWER ? `${win.name} ${news}` : 'Perch has something for you';
-    raised.set(id, raise(title, `perch-${id}`));
-  }
+  fresh?.forEach((ask) => setTimeout(() => raiseFor(ask), PATIENCE));
+}
+
+/** An alert can show on a locked screen, so it names the window and never the question. */
+function raiseFor({ id, kind, window: win }) {
+  if (!known.has(id) || document.hasFocus() || $('alerts').hidden || !alertsOn()) return;
+  const news = kind === 'stopped' ? 'stopped' : 'is waiting on you';
+  const title = win && kind in ANSWER ? `${win.name} ${news}` : 'Perch has something for you';
+  raised.set(id, raise(title, `perch-${id}`));
 }
 
 function raise(title, tag) {
@@ -490,6 +532,7 @@ const posts = new Map(); // what is loaded, by number
 let query = '';
 let older = false; // "Show older" was used, so keep what it brought
 let more = false; // there may be older ones still
+let hidden = ''; // the private windows, whose posts the server leaves out
 
 const search = (rest) => call(`posts?q=${encodeURIComponent(query)}&${rest}`);
 
@@ -504,7 +547,9 @@ async function drawFeed(fresh = false) {
     }
     if (asked !== query) return; // typed on meanwhile
   }
-  if (fresh || !older || !top.some((post) => posts.has(post.id))) {
+  const before = hidden;
+  hidden = state.windows.filter((win) => win.private).map((win) => win.id).join();
+  if (fresh || !older || hidden !== before || !top.some((post) => posts.has(post.id))) {
     posts.clear();
     older = false;
     more = top.length === TOP;
@@ -536,7 +581,10 @@ $('older').onclick = async () => {
     return;
   }
   hop = false;
+  const used = document.activeElement === $('older');
   drawPosts();
+  const [first] = [...$('posts').children].filter((node) => Number(node.dataset.id) < last);
+  if (used && first) settle(first); // to go on reading there
 };
 
 $('query').oninput = async () => {
@@ -548,14 +596,20 @@ $('query').oninput = async () => {
 };
 
 function postRow(post) {
-  const react = (emoji) => act('react', { post: post.id, emoji });
+  const react = async (emoji) => {
+    if (!(await act('react', { post: post.id, emoji }))) return;
+    if (state.posts.some(({ id }) => id === post.id)) return; // those come by themselves
+    const [now] = (await call(`posts?q=&before=${post.id + 1}&limit=1`)).posts;
+    if (now?.id === post.id) posts.set(now.id, now);
+    drawPosts();
+  };
   const chips = post.reactions.map(({ emoji, count, mine }) =>
     button(emoji, `${emoji} ${count}`, () => react(emoji), { 'aria-pressed': String(mine) }),
   );
   const pick = el(
     'details',
-    { className: 'pick' },
-    summary('pick', { 'aria-label': 'Add a reaction' }, '🙂'),
+    { className: 'pick', name: 'pick' }, // with the same name, only one is open
+    summary('pick', { 'aria-label': `Add a reaction to post ${post.id}` }, '🙂'),
     ...REACTIONS.map((emoji) =>
       button(`pick ${emoji}`, emoji, () => {
         pick.open = false;
@@ -572,6 +626,7 @@ function postRow(post) {
       'div',
       { className: 'body' },
       el('b', {}, post.owner ? 'You' : post.name),
+      ' ', // where the line can break
       age(post.at),
       el('p', { dir: 'auto' }, ...withNames(post.text)),
       ...notes(post).map((note) => el('p', { className: 'small dim' }, note)),
@@ -580,17 +635,24 @@ function postRow(post) {
   );
 }
 
+$('posts').onkeydown = ({ key: pressed, target }) => {
+  const pick = pressed === 'Escape' && target.closest('.pick[open]');
+  if (!pick) return;
+  pick.open = false;
+  pick.querySelector('summary').focus({ preventScroll: true });
+};
+
+/** Names and `code` stand out. */
 function withNames(text) {
-  return text
-    .split(/(@[a-z0-9-]+)/i)
-    .map((part, i, all) =>
-      i % 2 && !/[\w.]$/.test(all[i - 1]) ? el('span', { className: 'at' }, part) : part,
-    );
+  return text.split(/(`[^`]+`|@[a-z0-9-]+)/i).map((part, i, all) => {
+    if (i % 2 && part[0] === '`') return el('code', {}, part.slice(1, -1));
+    return i % 2 && !/[\w.]$/.test(all[i - 1]) ? el('span', { className: 'at' }, part) : part;
+  });
 }
 
 function notes({ waiting, held, missed }) {
   return [
-    waiting.length && `Not seen yet: ${waiting.join(', ')}. It waits for their next turn.`,
+    waiting.length && `Not seen yet: ${waiting.join(', ')}. They get it when they work next.`,
     held.length && `On hold for ${held.join(', ')}.`,
     missed.length && `${missed.join(', ')} closed or left before it arrived.`,
   ].filter((note) => note);
@@ -636,6 +698,7 @@ function drawOffer() {
     ),
   );
   $('names').hidden = !offered.length;
+  $('names').children[chosen]?.scrollIntoView({ block: 'nearest' });
   if (offered.length) box.setAttribute('aria-activedescendant', `name-${chosen}`);
   else box.removeAttribute('aria-activedescendant');
 }
@@ -681,7 +744,7 @@ $('compose').onsubmit = async (event) => {
   if (!text.trim()) return;
   if (attempt?.text !== text) attempt = { text, once: crypto.randomUUID() };
   const mine = attempt;
-  if (!(await act('post', mine))) return;
+  if (!(await act('post', mine, $('compose').querySelector('.problem')))) return;
   if (attempt === mine) attempt = null;
   if (box.value !== text) return;
   box.value = '';

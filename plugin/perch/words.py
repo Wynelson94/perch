@@ -11,6 +11,7 @@ LINE_MAX = 480  # Claude Code cuts a delivered line at 500, counting an emoji as
 JOINERS = "\u200c\u200d"  # needed inside emoji and some scripts
 _BLANKS = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"  # look like nothing, count as letters
 
+_CODE = re.compile(r"`[^`]+`")  # `@media` is nobody's name
 _MENTION = re.compile(r"(?<![\w@./+-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?![\w/])")
 
 
@@ -57,7 +58,7 @@ def slug(title: str) -> str:
 
 
 def mentions(text: str) -> list[str]:
-    return list(dict.fromkeys(m.lower() for m in _MENTION.findall(text)))
+    return list(dict.fromkeys(m.lower() for m in _MENTION.findall(_CODE.sub(" ", text))))
 
 
 def units(text: str) -> int:

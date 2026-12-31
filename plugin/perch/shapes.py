@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-_EVERYDAY = "post|card|ask|read|react|name|leave|join"
+_EVERYDAY = "post|card|ask|read|react|name|leave|join|help"
 
 # In each list the parts begin with different characters, so there is only one way to read a word.
 _BASH = r"""(?:

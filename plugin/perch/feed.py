@@ -73,11 +73,11 @@ class Feed:
             return {}
         self.store.set_told(pid)
         reply = {"rules": self._rules(window)}
-        if not self._pages and source != "compact":  # that comes in the middle of work
+        if source != "compact":  # that comes in the middle of work
             reply["note"] = (
                 f"Perch: this window is @{window['name']} {window['emoji']}"
-                f"{'' if window['named'] else ' until it picks a name'}. "
-                "To see the page, type ! perch open"
+                f"{'' if window['named'] else ' until it picks a name'}."
+                f"{'' if self._pages else ' To see the page, type ! perch open'}"
             )
         return reply
 
@@ -359,8 +359,7 @@ class Feed:
                 self._last_life = time.monotonic()
 
     def state(self) -> Reply:
-        shown = self.store.snapshot(self._helped)
-        return {**shown, "now": self.store.now(), "version": __version__}
+        return self.store.snapshot(self._helped)
 
     def page_post(self, text: str, once: str | None = None) -> Reply:
         got = self.store.post(None, text, once)

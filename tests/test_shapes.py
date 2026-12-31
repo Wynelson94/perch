@@ -6,6 +6,7 @@ import pytest
 from perch.shapes import everyday
 
 EVERYDAY = [
+    "perch help",
     "perch post 'done with the header'",
     'perch post "done with the header"',
     "perch post 'it'\\''s done'",
