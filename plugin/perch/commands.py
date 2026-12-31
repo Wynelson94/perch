@@ -27,9 +27,10 @@ Perch: a feed on this computer for your Claude Code windows.
   perch join                  put it back
   perch status                is Perch running"""
 
-UNREACHABLE = """\
-Perch can't be reached from here. If Claude Code runs commands in a sandbox, "perch *" has to be in
-sandbox.excludedCommands in its settings."""
+SANDBOX = """\
+If Claude Code runs commands in a sandbox, "perch *" has to be in sandbox.excludedCommands in its
+settings."""
+UNREACHABLE = f"Perch can't be reached from here. {SANDBOX}"
 
 Words = list[str]
 
@@ -126,11 +127,12 @@ def _card(words: Words) -> str:
 
 
 def _ask(words: Words) -> str:
-    if words[:1] == ["--done"]:
+    if "--done" in words:
         return _window("ask", done=True)
-    if not words:
+    text = " ".join(words).strip()
+    if not text:
         raise _usage("ask")
-    return _window("ask", text=" ".join(words))
+    return _window("ask", text=text)
 
 
 def _read(words: Words) -> str:
@@ -188,7 +190,8 @@ def _status(words: Words) -> str:
     try:
         got = client.call("/api/status")
     except client.Down:
-        raise Wrong("Perch isn't running. The next Claude Code window starts it.") from None
+        start = "Perch isn't running, and the next Claude Code window starts it. Or it can't be"
+        raise Wrong(f"{start} reached from here. {SANDBOX}") from None
     windows, pages = (f"{got[k]} {k[:-1] if got[k] == 1 else k}" for k in ("windows", "pages"))
     return (
         f"Perch {got['version']} is running, with {windows} on the feed and {pages} open.\n"

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import faulthandler
 import json
+import os
 import sys
 
 from . import home
@@ -39,7 +40,11 @@ def main(argv: list[str] | None = None) -> int:
 def _report(name: str) -> int:
     """A hook: read what happened, and print an answer if there is one. "ok" is for bin/perch.
     Without a word from here it takes the safety catch for broken, and asks."""
-    with home.open_log("hooks.log") as log:
+    try:
+        log = home.open_log("hooks.log")
+    except OSError:  # a full disk, or it belongs to someone else; the safety catch must work
+        log = open(os.devnull, "ab")
+    with log:
         # Claude Code sets no limit for those in the background, and one that hangs would stay
         faulthandler.dump_traceback_later(LIMITS[name], exit=True, file=log)
         try:

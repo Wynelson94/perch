@@ -308,7 +308,10 @@ class Feed:
             state = {"waiting": waiting}.get(w["state"], w["state"])
             out.append(f"@{w['name']} {w['emoji']} {state}{mine}{job}{step}")
         out += ["", "Latest posts, newest first:"]
-        for p in self.store.posts(query, limit=limit):
+        posts = self.store.posts(query, limit=limit)
+        if not posts:
+            out.append("None with these words." if query else "None yet.")
+        for p in posts:
             who = f"{p['name']}, on the page" if p["owner"] else f"@{p['name']} {p['emoji']}"
             liked = "".join(f" [{r['emoji']} {r['count']}]" for r in p["reactions"])
             out.append(f"#{p['id']} {who}, {self._ago(p['at'])}: {p['text']}{liked}")

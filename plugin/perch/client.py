@@ -17,6 +17,7 @@ from typing import Any
 from . import __version__, home, system
 
 ADDRESS = "127.0.0.1"  # never a setting
+BODY_MAX = 64 * 1024  # the server takes no more at once
 LONGEST = 1_000_000  # no answer from Perch is longer
 
 
@@ -44,9 +45,12 @@ def hello() -> dict[str, Any]:
 
 def call(path: str, body: dict[str, Any] | None = None, timeout: float = 1.0) -> dict[str, Any]:
     """`timeout` is for all of it together, from the first word to the last."""
+    data = json.dumps(body or {}).encode()
+    if len(data) > BODY_MAX:  # it would hang up in the middle, and look like a server that is gone
+        raise Refused("That is too much at once.")
     with _met(timeout) as (link, _):
         headers = {"Authorization": f"Bearer {home.key()}", "Content-Type": "application/json"}
-        link.request("POST", path, json.dumps(body or {}).encode(), headers)
+        link.request("POST", path, data, headers)
         status, reply = _read(link)
     if status in (400, 409):
         raise Refused(reply.get("error", ""))

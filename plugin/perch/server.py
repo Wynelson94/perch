@@ -20,11 +20,11 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, home, system
+from .client import BODY_MAX
 from .feed import Feed
 from .store import Newer, Refused, Store
 
 ADDRESS = "127.0.0.1"  # this computer only; never a setting
-BODY_MAX = 64 * 1024
 HERE = Path(__file__).resolve().parent
 
 SAFETY = {
