@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import catch, client, shapes
-from .home import run_file, write_private
+from .home import remove, run_file, write_private
 
 START_LIMIT = 3.0  # seconds that a new window waits for the server at most
 TEXT_MAX = 2_000  # of what is sent; the page shows less
@@ -121,7 +121,7 @@ def _rests(pid: int, at: float, everyone: bool = False, **more: Any) -> None:
     """`everyone`: its subagents don't wait for an answer any more either."""
     own = _mark(pid, "")
     for mark in own.parent.glob(f"{own.name}*") if everyone else [own]:
-        mark.unlink(missing_ok=True)
+        remove(mark)
     _tell("rest", pid, at=at, **more)
 
 
@@ -140,7 +140,7 @@ def _remember(pid: int, prompts: Iterable[str]) -> None:
     if prints:
         write_private(file, "\n".join(sorted(prints)))
     else:
-        file.unlink(missing_ok=True)
+        remove(file)
 
 
 def _fingerprint(prompt: str) -> str:
@@ -231,7 +231,7 @@ def _moves(event: Event, pid: int, at: float, agent: str) -> None:
     asked = mark.exists()
     if not asked and (agent or run_file(pid, "turn").exists()):
         return
-    mark.unlink(missing_ok=True)  # first, or it could take away the mark of the next question
+    remove(mark)  # first, or it could take away the mark of the next question
     try:
         _tell("moved", pid, at=at, agent=agent)
     except client.Down:

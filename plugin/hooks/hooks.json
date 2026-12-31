@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
@@ -41,7 +41,7 @@
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
             "if": "Bash(perch *)",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       },
@@ -52,7 +52,7 @@
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
             "if": "PowerShell(perch *)",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       },
@@ -62,7 +62,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
-            "timeout": 10,
+            "timeout": 120,
             "onFailure": "block"
           }
         ]
@@ -75,7 +75,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
-            "timeout": 10,
+            "timeout": 120,
             "onFailure": "block"
           }
         ]
@@ -132,7 +132,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
@@ -143,7 +143,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
@@ -154,7 +154,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
@@ -165,7 +165,7 @@
           {
             "type": "command",
             "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" hook",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }

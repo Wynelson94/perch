@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from .home import run_file
+from .home import remove, run_file
 from .shell import Command, Unreadable, commands
 
 # What the call does. The window reads: "..., and this deletes something."
@@ -44,19 +44,19 @@ def turn_starts(pid: int, typed: bool) -> None:
     if not typed:
         _again(pid)
     elif not running.exists():
-        run_file(pid, "catch").unlink(missing_ok=True)
+        remove(run_file(pid, "catch"))
     running.touch()
 
 
 def turn_ends(pid: int) -> None:
-    run_file(pid, "turn").unlink(missing_ok=True)
+    remove(run_file(pid, "turn"))
     _again(pid)
 
 
 def reset(pid: int, on: bool) -> None:
     """A new chat has no posts in it. A resumed one may."""
     for kind in ("posts", "catch", "turn"):
-        run_file(pid, kind).unlink(missing_ok=True)
+        remove(run_file(pid, kind))
     if on:
         post_entered(pid)
 

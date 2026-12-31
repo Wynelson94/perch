@@ -31,6 +31,40 @@ def test_a_file_someone_is_reading_is_replaced_a_moment_later(monkeypatch):
     assert (home.home() / "port").read_text() == "47717" and len(refused) == 3
 
 
+def test_a_file_someone_is_reading_is_removed_a_moment_later(monkeypatch):
+    """Nor removed, and a virus scanner looks into every new one."""
+    path, refused = home.run_file(7, "catch"), []
+    path.touch()
+    real = type(path).unlink
+
+    def busy(self, *args, **more):
+        if len(refused) < 3:
+            refused.append(True)
+            raise PermissionError
+        real(self, *args, **more)
+
+    monkeypatch.setattr(type(path), "unlink", busy)
+    home.remove(path)
+    assert not path.exists() and len(refused) == 3
+    home.remove(path)  # it's gone already
+
+
+def test_every_window_of_a_person_can_use_the_same_folder(monkeypatch):
+    """Python 3.12.4 and newer would keep all others out on Windows, and for what is made in an
+    administrator's window that means the same person in a normal one."""
+    asked = []
+    real = type(home.home()).mkdir
+
+    def noted(self, mode=0o777, **more):
+        asked.append((self.name, mode))
+        real(self, mode, **more)
+
+    monkeypatch.setattr(type(home.home()), "mkdir", noted)
+    home.run_file(7, "catch")
+    private = 0o777 if os.name == "nt" else 0o700
+    assert asked == [("perch-home", private), ("run", private)]
+
+
 def test_a_log_is_added_to_until_it_is_long():
     for text in (b"one\n", b"two\n"):
         with home.open_log("x.log") as log:
