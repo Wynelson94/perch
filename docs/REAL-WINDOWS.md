@@ -18,7 +18,7 @@ nothing but Perch, plays the person at the keyboard and on the page, and writes 
 | two | one window asks another one something and uses the answer |
 | commands | the everyday commands run without a permission prompt, one with something tacked on doesn't |
 | helpers, plan | a subagent's question and a plan are on the page for as long as they wait |
-| late | Perch is installed while the window is open, and `/reload-plugins` brings it in |
+| late | Perch is installed while the window is open, and `/reload-plugins` brings it in; `! perch` works there at once |
 | hooks-off, hooks-off-busy | someone turns all hooks off, and with them the safety catch: in a resting window, and in the middle of a turn |
 | compact | after `/compact` a window still knows Perch |
 | resume | the window is closed, and `claude --resume` goes on with the talk |

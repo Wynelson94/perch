@@ -313,6 +313,16 @@ def test_the_status(feed, perch, perch_home):
     assert "2 windows" in out and "1 page " in out
 
 
+def test_the_status_says_which_window_this_is(feed, perch, monkeypatch):
+    """Several windows in the same folder look alike on the page until they have a job."""
+    assert perch("status")[1].endswith(f"This window is @docs {card(feed)['emoji']}.\n")
+    feed.leave(ME)
+    assert "This window" not in perch("status")[1]
+    monkeypatch.delenv("CLAUDE_PID")
+    code, out, _ = perch("status")
+    assert code == 0 and "This window" not in out
+
+
 def test_the_status_when_it_does_not_run(perch, monkeypatch):
     monkeypatch.setattr(system, "start_server", lambda: pytest.fail("a question starts nothing"))
     code, out, err = perch("status")

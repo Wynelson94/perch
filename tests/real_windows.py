@@ -583,6 +583,10 @@ def late(label: str) -> None:
         shutil.copytree(RUN / "plugin", mine, dirs_exist_ok=True)
         w.type("/reload-plugins")
         check("/reload-plugins puts it there", on_page(w.card, 10))
+        me, turns = f"This window is @{w.card()['name']}", w.count("Stop")
+        w.type("! perch status")  # the first thing a person may want there
+        check("and `perch` works there at once", until(lambda: me in w.screen(), 10), me)
+        until(lambda: w.count("Stop") > turns, 30)  # Claude has something to say about it
         w.ask("Reply with just the word TWO")
         w.post("please make a file ./late.txt with the word LATE in it")
         check("and then a post works", "LATE" in (w.file("late.txt") or ""), w.said())
