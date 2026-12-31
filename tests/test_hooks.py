@@ -393,6 +393,13 @@ def test_a_permission_prompt_says_what_it_is_about(helped, tool, given, text):
         ("## Refactor auth\n1. Extract the check", "Has a plan ready: Refactor auth"),
         ("\n\nFirst this, then that.\nThe rest", "Has a plan ready: First this, then that."),
         ("## Context:\nThe page is slow.\n\n## Plan\n1. x", "Has a plan ready: The page is slow."),
+        ("**Context:** The page is slow.\n**Plan**", "Has a plan ready: The page is slow."),
+        ("# Plan: Refactor **auth**", "Has a plan ready: Refactor auth"),
+        ("Rewrite the business plan", "Has a plan ready: Rewrite the business plan"),
+        (
+            "**Plan**\n- Plan the party in my_file.py",
+            "Has a plan ready: Plan the party in my_file.py",
+        ),
         ("", "Has a plan ready."),
         (None, "Has a plan ready."),
     ],
