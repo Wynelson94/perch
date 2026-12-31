@@ -267,6 +267,7 @@ let moved = -Infinity; // when a card last left "Needs you", and the ones below 
 /** Make a list show these items. What didn't change keeps its element. What did change gets a new
  *  one in the same place, still open if it was open and still in use if it was in use. */
 function keep(list, items, build, empty) {
+  const settled = steady(list);
   if (!items.length) items = [{ id: 'none' }];
   const old = new Map([...list.children].map((node) => [node.dataset.id, node]));
   const nodes = items.map((item) => {
@@ -290,7 +291,25 @@ function keep(list, items, build, empty) {
   nodes.forEach((node, i) => {
     if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null);
   });
+  settled();
   if (used) settle(next ?? list.lastElementChild);
+}
+
+/** What someone is reading stays in its place when something comes or goes above it. Safari needs
+ *  help with that, others do it by themselves. Call what this returns after the change. */
+function steady(list) {
+  const box = [$('app'), list.closest('section')].find((one) => one.scrollTop > 0);
+  if (!box || CSS.supports('overflow-anchor', 'auto')) return () => {};
+  const edge = box.getBoundingClientRect().top;
+  const seen = [...box.querySelectorAll('[data-id]')]
+    .map((node) => [node.parentElement, node.dataset.id, node.getBoundingClientRect()])
+    .filter(([, , { bottom }]) => bottom > edge);
+  return () => {
+    for (const [parent, id, { top }] of seen) {
+      const now = [...parent.children].find((node) => node.dataset.id === id);
+      if (now) return void (box.scrollTop += now.getBoundingClientRect().top - top);
+    }
+  };
 }
 
 /** Put the cursor on a card, not on a button in it: a key that is still down would press it. */
