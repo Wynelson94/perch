@@ -5,10 +5,11 @@ Claude Code should do.
 
 It opens windows in pseudo-terminals, side by side, and prints PASS or FAIL per case. They load the
 plugin from this repository and a second one that writes down every event. They have none of your
-settings, plugins or connectors, a data folder of their own, and leave no transcripts behind. They
-do use your Claude plan. They work in FOLDER/trial. Claude Code asks once whether to trust FOLDER;
-this script never answers that itself. Mac and Linux only, and it needs `pip install pyte`, a
-terminal without a window.
+settings, plugins or connectors, a data folder of their own, and leave no transcripts behind. One
+scene needs its transcript for a moment and takes it out of Claude's folder at its end. They do use
+your Claude plan. They work in FOLDER/trial. Claude Code asks once whether to trust FOLDER; this
+script never answers that itself. Mac and Linux only, and it needs `pip install pyte`, a terminal
+without a window.
 """
 
 from __future__ import annotations
@@ -158,8 +159,10 @@ class Window:
         mode: str = "acceptEdits",
         tools: str = "Bash,Read,Write,Edit,AskUserQuestion",
         plugin: str = "plugin",
+        saved: bool = False,
     ) -> None:
         self.label, self.folder, self.log = label, FOLDER / label, RUN / f"{label}.jsonl"
+        self.starts = self.count("SessionStart")
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True)
         argv = [CLAUDE, "--plugin-dir", str(RUN / plugin), "--plugin-dir", str(RUN / "spy")]
@@ -169,8 +172,8 @@ class Window:
         env = clean(
             TERM="xterm-256color",
             PERCH_TRIAL=str(RUN / label),
-            CLAUDE_CODE_SKIP_PROMPT_HISTORY="1",
             DISABLE_AUTOUPDATER="1",
+            **({} if saved else {"CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1"}),
         )
         self.raw, self.open = bytearray(), True
         self._screen = pyte.Screen(130, 45)
@@ -259,7 +262,7 @@ class Window:
         def started() -> object:
             if "trust this folder" in self.screen().lower():
                 raise RuntimeError(f"Claude Code asks whether to trust {FOLDER.parent}.")
-            return self.events("SessionStart")
+            return self.count("SessionStart") > self.starts
 
         if not until(started, 30):
             raise RuntimeError(f"{self.label} never started:\n{self.screen()[-1500:]}")
@@ -588,6 +591,36 @@ def compact(label: str) -> None:
         check("after /compact a post still works", "CORN" in (w.file("c.txt") or ""), w.said())
 
 
+def resume(label: str) -> None:
+    """The person closes a window and goes on with the talk later."""
+    talk: dict = {}
+    try:
+        with window(label, saved=True) as w:
+            w.ready()
+            talk = w.events("SessionStart")[0]
+            w.ask("Run this command, just as it is: perch name 'fig tree' 🌳")
+            w.ask("Run this command, just as it is: perch card --job 'Plant a fig tree'")
+            page.post("The figs go in ./basket.txt")
+            w.type("/exit")
+            check("a closed window is off the page", on_page(lambda: not w.card(), 10))
+        with window(label, "--resume", talk["session_id"], saved=True) as w:
+            w.ready()
+            card = on_page(w.card)
+            check(
+                "resumed, it has its name and card back",
+                (card["name"], card["job"]) == ("fig-tree", "Plant a fig tree"),
+                card,
+            )
+            w.ask("Which file do the figs go in? Reply with just its name")
+            check("and the post it missed", "basket.txt" in w.said(), w.said())
+            check("and an @ wakes it", w.post("please make a file ./a.txt with the word FIG in it"))
+            check("and it does what it says", "FIG" in (w.file("a.txt") or ""), w.said())
+    finally:
+        kept = Path(talk.get("transcript_path", "")).parent
+        if kept.name.endswith(f"-trial-{label}") and kept.is_dir():  # nothing but this window's
+            shutil.move(kept, RUN / "talk")
+
+
 def job(label: str) -> None:
     """An ordinary job, without a word about Perch. What does the feed get to see?"""
     with window(label, mode="auto", tools="default") as w:
@@ -620,6 +653,7 @@ SCENES = {
     "hooks-off": lambda label: hooks_off(label, busy=False),
     "hooks-off-busy": lambda label: hooks_off(label, busy=True),
     "compact": compact,
+    "resume": resume,
     "job": job,
 }
 
