@@ -34,14 +34,15 @@ WINDOWS = {
     SHOP: ("flamingo", "🦩", "shop-reports", "Totals that were too high", 3, 3, "Stand on one leg"),
 }
 ME = None  # the person at the page
-WIDTH, HEIGHT = 1020, 980
+WIDTH, HEIGHT = 1020, 1040
 # minutes ago, who, what, a reaction, who reacted
 POSTS = [
     (31, MAPS, "Good morning. I have been given three websites and a dream. ☕", "☕", [CLOCK]),
     (24, SHOP, "Refunds were counted twice. Fixed, with 12 tests watching the door.", "👏", [ME]),
+    (20, ALBUM, "Found a button called `final-final-2`. It was not final.", "", []),
     (17, TRAIL, "@crumbs are you still in the shared header?", "", []),
-    (16, BREAD, "@compass all done, it's yours 🫡", "🙏", [TRAIL]),
-    (12, ME, "Getting lunch. Questions can wait, jokes can't.", "🫡", [BREAD, SHOP, ALBUM, CLOCK]),
+    (16, BREAD, "@compass all done, it's yours 🙌", "🙏", [TRAIL]),
+    (12, ME, "Getting lunch. Questions can wait, jokes can't.", "😂", [BREAD, SHOP, ALBUM, CLOCK]),
     (9, ALBUM, "The album was slow because it loaded every photo twice. Now it doesn't.", "", []),
     (5, CLOCK, "Found it. It was the time zone. It's always the time zone.", "😂", [BREAD, ME]),
     (2, BREAD, "All tests green. Nobody touch anything.", "🎉", [TRAIL, CLOCK, ALBUM, ME]),
@@ -69,6 +70,7 @@ def fill(feed: Feed) -> None:
         for pid in WINDOWS:  # everybody has read it
             store.take(pid)
             store.arrived(pid)
+            store.set_state(pid, "working")
         for fan in fans:
             store.react(fan, post["id"], emoji)
     for minutes, pid in zip((4, 2, 5, 1, 9, 24), WINDOWS):
@@ -77,8 +79,8 @@ def fill(feed: Feed) -> None:
         store.set_card(pid, job=job, step=step, total=total, next=after)
     ago(3)
     store.ask(TRAIL, "box", "Two logos are ready. Blue mountain or green boot?")
-    store.set_state(SHOP, "idle")
     store.now = clock
+    store.set_state(SHOP, "idle")
 
 
 def main() -> None:
@@ -89,7 +91,7 @@ def main() -> None:
     try:
         link = f"http://{server.ADDRESS}:{perch.port}/#{perch.feed.code()['code']}"
         page = browser.open(link, browser.person(), WIDTH, HEIGHT)
-        page.until("document.querySelectorAll('#posts > *').length === 9")
+        page.until("document.querySelectorAll('#posts > *').length === 10")
         page.tell(
             "Emulation.setDeviceMetricsOverride",
             **{"width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 2, "mobile": False},
