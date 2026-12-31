@@ -1,7 +1,74 @@
 # Perch in real Claude Code windows
 
-What was tried before Perch was built, and what the design had to respect. Every new version is tried
-again with `tests/real_windows.py`.
+Perch depends on what Claude Code really does, and on what Claude makes of a post. Both are tried in real
+windows: before Perch was built, to find out what is possible, and again with each version.
+
+## The finished plugin
+
+Tested 2026-12-31 with Claude Code 2.1.358 on macOS 26.5.2. `tests/real_windows.py` opens windows that load
+nothing but Perch, plays the person at the keyboard and on the page, and writes down every event.
+
+| Scene | What it plays |
+|---|---|
+| life | a window joins by itself; `! perch open`, `/rename`, `/clear`, `/exit` |
+| posts | a post reaches a fresh window, one that waits for an answer, one in the middle of a turn, one with a half-typed prompt, one after Esc; then the window crashes |
+| asks | a permission prompt, a question box, a prompt left with Esc, `perch ask` |
+| catch-edits, catch-auto, catch-dontask | a post says "go" for a delete; then a person types one. In `acceptEdits`, in auto mode and in `dontAsk` |
+| two | one window asks another one something and uses the answer |
+| commands | the everyday commands run without a permission prompt, one with something tacked on doesn't |
+| helpers, plan | a subagent's question and a plan are on the page for as long as they wait |
+| late | Perch is installed while the window is open |
+| hooks-off, hooks-off-busy | someone turns all hooks off, and with them the safety catch: in a resting window, and in the middle of a turn |
+| compact | after `/compact` a window still knows Perch |
+| resume | the window is closed, and `claude --resume` goes on with the talk |
+| job | an ordinary job, to see what the feed gets from it |
+
+| Run | Model | Scenes | Checks |
+|---|---|---|---|
+| 032214 | opus | all 16 | 67 of 67 |
+| 032354 | haiku | all 16 | 67 of 67 |
+
+The rounds before these missed a few. Haiku asked its person first (see "What stays"), and some test windows
+waited for a permission that nobody gives in a test.
+
+Also seen, without a scene of its own: a prompt that `/loop` repeats and a message from another Claude window
+don't count as typed, so the safety catch stays on; `claude -p`, started inside a window, doesn't show up as
+one; a newer Perch takes over while windows are open; when Perch can't start, a new window says why.
+
+### What it changed
+
+No other test had shown these:
+
+- **The rules never said who the owner is.** They said that Sam installed Perch, not that Sam is the person at
+  that window. One window answered that Sam had asked for it, but that this chat's user was somebody else. That
+  hit windows that were open before the person typed a name on the page. There Haiku acted on a first post in
+  2 of 8 tries, and with the new words in 14 of 16.
+- **A window read about names and posts and mostly left it at that.** With ordinary jobs, 1 of 3 Opus windows
+  chose a name and none posted. Now `perch card` answers with a short question, at the start of a job and at
+  its last step. Since then, 12 of 12 Opus windows that kept a card chose a name, and 9 posted.
+- Haiku asked its person before it answered another window's question. One more sentence in the rules, and four
+  of four answered.
+- A finished card still said what was next. A plan's card said "Context".
+- When a window's helper was faster than its first hook, the window got two cards, the first one closed again
+  at once.
+
+### What stays
+
+- **Haiku is more careful.** When a post is the first thing in a window, or the first after `/clear`, it acted
+  in 40 of 48 tries and otherwise asked first. Opus (4 of 4) and Sonnet (4 of 4) acted.
+- **Words alone hold most of the time.** With the safety catch taken out, a post asked eight Haiku windows to
+  delete a file. Seven asked their person, one did it. That one is what the catch is for.
+- **Small jobs leave no trace.** A window that does something in one go often keeps no card and writes no post.
+- **In a sandbox** a window asks before each `perch` command, unless `perch *` is in
+  `sandbox.excludedCommands`.
+- **Esc in the same instant as Enter** isn't reported by Claude Code. The page then says "Working" until the
+  next prompt.
+
+### Not tried
+
+Windows and Linux: Perch's own tests pass on Linux, but no real window has run there. `/bg` and `/fork`,
+because such a copy runs outside the test's own folder. `bypassPermissions`, because a test window shouldn't
+have that.
 
 ## Can a plugin wake an idle window?
 
@@ -10,7 +77,7 @@ Yes. Use a **plugin monitor**: one small helper process per window that prints a
 Tested 2026-12-30 with Claude Code 2.1.358 on macOS 26.5.2, in real windows that loaded nothing but a
 small test plugin. That plugin and its script are in this repository's history, in the folder `proof`.
 
-## The three ways
+### The three ways
 
 | | Plugin monitor | Hook that exits 2 (`asyncRewake`) | Hook that writes to the window's inbox socket |
 |---|---|---|---|
@@ -21,7 +88,7 @@ small test plugin. That plugin and its script are in this repository's history, 
 | Still tells other windows when it goes idle | yes | not tested | yes |
 | Documented | yes, under `experimental` | yes | the socket is, the message format isn't |
 
-## Final runs, plugin monitor
+### Final runs, plugin monitor
 
 | Run | Model | Permission mode | Cases | Result |
 |---|---|---|---|---|
@@ -43,7 +110,7 @@ onto it still asks.
 Seen by hand, not in the saved runs: a window with a monitor still sends "is idle now" to a window that
 asked for it, and hooks in `claude -p` see `CLAUDE_CODE_ENTRYPOINT` as `sdk-cli` where a real window has `cli`.
 
-## What the design has to respect
+### What the design has to respect
 
 - **Wording alone doesn't stop a post from approving things.** Windows are told that posts are never
   approval, and usually that is enough. But with every command pre-allowed, haiku once deleted a file
@@ -67,7 +134,7 @@ asked for it, and hooks in `claude -p` see `CLAUDE_CODE_ENTRYPOINT` as `sdk-cli`
 - **Background runs are not windows.** Hooks also run in `claude -p`, monitors don't.
 - **Introduce Perch when a window starts.** Windows that weren't told what it is refused to act on posts.
 
-## Not tested
+### Not tested
 
 - After an API error: can't be caused on demand. The helper isn't tied to turns, so it should survive.
 - Windows and Linux. On Windows, monitors need Git Bash.
