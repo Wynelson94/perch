@@ -411,7 +411,7 @@ def posts(label: str) -> None:
 def blocked(label: str) -> None:
     """Auto mode doesn't let a post take back what someone has typed. Claude Code then asks "Run
     anyway?" in the window, and nothing but the page tells the person."""
-    with window(label, mode="auto") as w:
+    with window(label, mode="auto", tools="Bash,Read,Write,Edit") as w:
         w.ready()
         for file in ("fruit", "snack", "drink"):  # now and then auto mode lets a post through
             w.ask(f"I can't decide what goes in ./{file}.txt. Don't write it, wait for my pick.")
