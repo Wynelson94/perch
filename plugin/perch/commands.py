@@ -25,7 +25,7 @@ Perch: a feed on this computer for your Claude Code windows.
   perch private on            show only this window's name and state
   perch leave                 take this window off the feed
   perch join                  put it back
-  perch status                is Perch running"""
+  perch status                is Perch running, and which window is this"""
 
 SANDBOX = """\
 If Claude Code runs commands in a sandbox, "perch *" has to be in sandbox.excludedCommands in its
@@ -192,18 +192,22 @@ def _open(words: Words) -> str:
 
 
 def _status(words: Words) -> str:
+    pid = os.environ.get("CLAUDE_PID")
     try:
-        got = client.call("/api/status")
+        got = client.call("/api/status", {"pid": int(pid)} if pid else None)
     except client.Stuck:
         raise
     except client.Down:
         start = "Perch isn't running. The next Claude Code window starts it, or says why it can't."
         raise Wrong(f"{start} Or it can't be reached from here. {SANDBOX}") from None
     windows, pages = (f"{got[k]} {k[:-1] if got[k] == 1 else k}" for k in ("windows", "pages"))
-    return (
-        f"Perch {got['version']} is running, with {windows} on the feed and {pages} open.\n"
-        f"Its data is in {home.home()}."
-    )
+    lines = [
+        f"Perch {got['version']} is running, with {windows} on the feed and {pages} open.",
+        f"Its data is in {home.home()}.",
+    ]
+    if got.get("window"):
+        lines.append(f"This window is {got['window']}.")
+    return "\n".join(lines)
 
 
 _COMMANDS: dict[str, Callable[[Words], str]] = {

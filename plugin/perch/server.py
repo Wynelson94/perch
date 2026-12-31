@@ -351,7 +351,8 @@ class Handler(BaseHTTPRequestHandler):
         if name == "code":
             self._reply(200, feed.code())
         elif name == "status":
-            self._reply(200, {**feed.status(), "pid": os.getpid(), "port": self.server.port})
+            status = feed.status(**_fields(body, {"pid?": int}))
+            self._reply(200, {**status, "pid": os.getpid(), "port": self.server.port})
         elif name == "quit":
             self._reply(200, {})
             threading.Thread(target=self.server.stop, daemon=True).start()

@@ -338,9 +338,13 @@ class Feed:
             out.append(f"#{p['id']} {who}, {when}: {p['text']}{liked}")
         return {"text": "\n".join(out)}
 
-    def status(self) -> Reply:
-        windows = len(self.store.snapshot()["windows"])
-        return {"version": __version__, "windows": windows, "pages": self._pages}
+    def status(self, pid: int | None = None) -> Reply:
+        """`pid`: the window this is asked in, if any."""
+        reply = {"version": __version__, "windows": len(self.store.snapshot()["windows"])}
+        me = self.store.window(pid) if pid is not None else None
+        if me and not me["left"]:
+            reply["window"] = f"@{me['name']} {me['emoji']}"
+        return {**reply, "pages": self._pages}
 
     # the page
 
