@@ -189,13 +189,17 @@ def _before(event: Event, pid: int, at: float, agent: str) -> Event | None:
     return None
 
 
+_SAYS_NOTHING = {"", "context", "plan", "overview", "summary", "goal", "background"}
+
+
 def _permission(event: Event, pid: int, at: float, agent: str) -> None:
     tool, given = str(event.get("tool_name")), event.get("tool_input") or {}
     if tool == "AskUserQuestion" or event.get("permission_mode") == "dontAsk":
         return  # that box has its card already; and here nobody is asked
     if tool == "ExitPlanMode":
         lines = [line.strip("# ") for line in str(given.get("plan") or "").split("\n")]
-        title = next((f": {line}" for line in lines if line), ".")
+        told = (line for line in lines if line.lower().strip(":") not in _SAYS_NOTHING)
+        title = next((f": {line}" for line in told), ".")
         _asks(pid, at, agent, "plan", f"Has a plan ready{title}")
     else:
         wish = _wish(tool, given, str(event.get("cwd") or ""))

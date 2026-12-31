@@ -20,6 +20,7 @@ from .store import ALL_AGENTS, FROM_HOOKS, PROMPTS, WINDOW_KINDS, Refused, Store
 HOLD = 25.0  # how long a helper's call waits for a post
 HELPER_GONE = 40.0  # no call for this long: nobody is listening
 CODE_LIFE = 60.0
+JUST_NOW = 600.0  # a window that has just posted isn't asked how it went
 
 Reply = dict[str, Any]
 
@@ -240,9 +241,19 @@ class Feed:
         return {"text": said}
 
     def card(self, pid: int, **fields: Any) -> Reply:
-        self.store.set_card(pid, **fields)
+        began, ended = self.store.set_card(pid, **fields)
         self._touch()
-        return {"text": "Card updated."}
+        window, said = self.store.window(pid), ["Card updated."]
+        if window and (began or ended) and not window["named"]:
+            said.append(
+                f"It still says @{window['name']} {window['emoji']}, a bird's name from the start. "
+                "What would this window like to be called? `perch name WORD EMOJI`"
+            )
+        if window and ended and not (window["private"] or self.store.has_posted(pid, JUST_NOW)):
+            said.append(
+                "That was the last step. How did it go? `perch post 'text'` tells the others."
+            )
+        return {"text": " ".join(said)}
 
     def ask(self, pid: int, text: str = "", done: bool = False) -> Reply:
         if done:

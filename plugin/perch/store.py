@@ -143,6 +143,8 @@ class Store:
         if not name:
             raise Refused("The name is empty.")
         with self._change():
+            if name != self.owner:  # the windows know posts by the old name
+                self._run("UPDATE windows SET told = 0")
             self._run("INSERT OR REPLACE INTO meta VALUES ('owner', ?)", name)
             for row in self._open_rows():
                 if row["name"] == words.slug(name):
@@ -325,7 +327,8 @@ class Store:
         total: int | None = None,
         done: str | None = None,
         next: str | None = None,
-    ) -> None:
+    ) -> tuple[bool, bool]:
+        """Whether this began another job, and whether it reached the last step."""
         texts = {"job": job, "done": done, "next": next}
         new: dict[str, Any] = {}
         for field, text in texts.items():
@@ -335,14 +338,19 @@ class Store:
         new.update({k: v for k, v in (("step", step), ("total", total)) if v is not None})
         with self._change():
             row = self._here(pid)
-            if "job" in new and new["job"] != row["job"]:
+            began = new.get("job", row["job"]) != row["job"]
+            if began:
                 new = {"step": None, "total": None, "done": None, "next": None, **new}
             step, total = new.get("step", row["step"]), new.get("total", row["total"])
             if any(n is not None and not 0 <= n <= 999 for n in (step, total)) or (
                 step is not None and total is not None and step > total
             ):
                 raise Refused("The step has to be between 0 and the number of steps.")
+            if any(new.get(part, row[part]) != row[part] for part in ("step", "done")):
+                new.setdefault("next", None)  # that is probably what has just been done
             self._set(row, **new, card_at=self.now())
+            reached = began or (step, total) != (row["step"], row["total"])
+            return began, bool(step) and step == total and reached
 
     # posts
 
@@ -390,6 +398,13 @@ class Store:
         sent = self._sent(post)
         held = [d["name"] for d in sent if d["state"] == "held"]
         return {"id": post, "to": [d["name"] for d in sent], "held": held}
+
+    def has_posted(self, pid: int, seconds: float) -> bool:
+        """Whether this window wrote something in the last so many seconds."""
+        with self._lock:
+            row, since = self._row(pid), self.now() - seconds
+            found = "SELECT 1 FROM posts WHERE win = ? AND at > ?"
+            return bool(row and self._one(found, row["id"], since))
 
     def react(self, pid: int | None, post_id: int, emoji: str) -> None:
         """Add a reaction, or take it back when it is already there."""
