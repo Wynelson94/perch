@@ -725,6 +725,24 @@ def test_a_damaged_feed_is_put_aside_and_a_new_one_starts(how):
         assert state["asks"] == [] and len(state["posts"]) == 1
 
 
+def test_a_new_feed_never_meets_the_journal_of_the_damaged_one(monkeypatch, capsys):
+    """SQLite would take what is in it for the new feed's own."""
+    file, journal = home.home() / "feed.db", home.home() / "feed.db-wal"
+    file.write_bytes(b"\0garbage" * 999)
+    journal.write_bytes(b"of the damaged one")
+    real = os.replace
+
+    def held_by_a_scanner(old, new):
+        if str(old).endswith("-wal"):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real(old, new)
+
+    monkeypatch.setattr(server.os, "replace", held_by_a_scanner)
+    assert server.serve() == 1
+    assert "Permission denied" in capsys.readouterr().err
+    assert file.read_bytes() == b"\0garbage" * 999
+
+
 def test_a_feed_that_perch_cannot_open_is_reported_in_words_and_left_alone(capsys):
     (home.home() / "feed.db").mkdir()  # as good as a file of someone else
     assert server.serve() == 1

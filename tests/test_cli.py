@@ -373,8 +373,11 @@ def test_a_fault_inside_perch_is_not_blamed_on_a_sandbox(feed, perch, monkeypatc
         raise sqlite3.OperationalError("database or disk is full")
 
     monkeypatch.setitem(server.WINDOW, "read", (full, server.WINDOW["read"][1]))
-    code, out, err = perch("read")
-    assert (code, out) == (1, "") and "server.log" in err and "sandbox" not in err
+    monkeypatch.setattr(server.Feed, "status", full)
+    for word in ("read", "status"):
+        code, out, err = perch(word)
+        assert (code, out) == (1, "") and "server.log" in err
+        assert "sandbox" not in err and "isn't running" not in err
 
 
 def test_words_from_powershell(feed, perch):

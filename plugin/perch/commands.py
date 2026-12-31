@@ -194,6 +194,8 @@ def _open(words: Words) -> str:
 def _status(words: Words) -> str:
     try:
         got = client.call("/api/status")
+    except client.Stuck:
+        raise
     except client.Down:
         start = "Perch isn't running. The next Claude Code window starts it, or says why it can't."
         raise Wrong(f"{start} Or it can't be reached from here. {SANDBOX}") from None

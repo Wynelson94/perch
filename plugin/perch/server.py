@@ -213,7 +213,7 @@ def _feed_in(folder: Path) -> Store:
         return Store(file)
     except Damaged:
         old = folder / time.strftime("feed-damaged-%Y-%m-%d-%H%M%S.db")
-        for tail in ("", "-wal", "-shm"):
+        for tail in ("-wal", "-shm", ""):  # a new feed must not find the old one's journal
             with contextlib.suppress(FileNotFoundError):
                 os.replace(f"{file}{tail}", f"{old}{tail}")
         store = Store(file)
