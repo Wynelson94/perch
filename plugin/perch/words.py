@@ -28,16 +28,20 @@ def clean(text: str) -> str:
         elif ch in "\ufe0e\ufe0f":  # picks the look of the symbol before it
             if unicodedata.category(last)[0] == "S" or last in "‼⁉" or after == "\u20e3":
                 kept.append(ch)
-        elif kind not in ("Cc", "Cf", "Cs") and ch not in _BLANKS and not _selector(ch):
+        elif kind not in ("Cc", "Cf", "Cs") and not _unseen(ch):
             kept.append(ch)
     return " ".join("".join(kept).split())
 
 
-def _selector(ch: str) -> bool:
+def _unseen(ch: str) -> bool:
+    """Characters that show nothing although their category doesn't say so."""
     return (
         "\ufe00" <= ch <= "\ufe0f"
-        or "\U000e0100" <= ch <= "\U000e01ef"
+        or "\U000e0000" <= ch <= "\U000e0fff"
         or "\u180b" <= ch <= "\u180f"
+        or "\ufff0" <= ch <= "\ufff8"
+        or ch == "\u2065"
+        or ch in _BLANKS
     )
 
 

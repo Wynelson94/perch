@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from perch import words
 from perch.keycheck import find_secret
-from perch.store import Refused, Store
+from perch.store import Newer, Refused, Store
 
 VALUE = "a1B2" + "c3D4" * 6
 KEYLIKE = "ghp_" + "a1B2c3D4" * 5
@@ -59,6 +61,16 @@ def test_other_restarts_stay_private(store, source):
     window = add(store, 1, "docs")
     store.set_private(window["id"], True)
     assert store.start(1, "talk-b", "/work/client", None, source)["private"]
+
+
+def test_privacy_the_owner_switched_off_stays_off(store):
+    """The same talk can be open twice, so it can have two cards."""
+    first = add(store, 1, "docs", session="talk-a")
+    store.set_private(first["id"], True)
+    second = store.start(9, "talk-a", "/work/client", "docs", "resume")
+    assert second["private"]
+    store.set_private(second["id"], False)
+    assert not store.start(9, "talk-a", "/work/client", None, "compact")["private"]
 
 
 # a window can't lift the pause between two chatty windows
@@ -169,6 +181,56 @@ def test_a_post_on_its_way_when_the_server_stopped_is_offered_again(tmp_path, cl
     assert third.take(1) == []
 
 
+def test_a_post_on_its_way_to_a_window_that_closes_is_missed(store):
+    add(store, 1, "docs")
+    store.post(None, "@docs one")
+    assert store.take(1)
+    store.end(1)
+    assert store.posts()[0]["missed"] == ["docs"]
+
+
+def test_what_leaving_dropped_does_not_come_back(store, clock):
+    """`leave` says that waiting posts are dropped, so a later resume must not bring them."""
+    add(store, 1, "docs", session="talk-a")
+    store.post(None, "@docs for later")
+    store.set_left(1, True)
+    store.set_left(1, False)
+    store.end(1)
+    clock.tick(3 * 86400)
+    add(store, 9, source="resume", session="talk-a")
+    assert store.take(9) == []
+    assert store.posts()[0]["missed"] == ["docs"]  # the page says that it never arrived
+
+
+def test_a_report_from_before_a_wake_up_or_a_return_is_too_late(store, clock):
+    add(store, 1, "docs", session="talk-a")
+    before = clock()
+    clock.tick(10)
+    store.post(None, "@docs go")
+    assert store.take(1) and store.window(1)["state"] == "working"
+    store.set_state(1, "idle", at=before)
+    assert store.window(1)["state"] == "working"
+    store.end(1)
+    before = clock()
+    clock.tick(10)
+    add(store, 9, source="resume", session="talk-a")
+    store.set_state(9, "working", at=before)
+    assert store.window(9)["state"] == "idle"
+
+
+def test_a_feed_from_a_newer_perch_is_left_alone(tmp_path):
+    """A window that has been open for long can still start an older server."""
+    Store(tmp_path / "feed.db").close()
+    db = sqlite3.connect(tmp_path / "feed.db")
+    db.execute("PRAGMA user_version = 2")
+    db.close()
+    with pytest.raises(Newer, match="newer Perch"):
+        Store(tmp_path / "feed.db")
+    db = sqlite3.connect(tmp_path / "feed.db")
+    assert db.execute("PRAGMA user_version").fetchone() == (2,)
+    db.close()
+
+
 # keys
 
 
@@ -189,6 +251,26 @@ def test_a_post_on_its_way_when_the_server_stopped_is_offered_again(tmp_path, cl
         "xapp-1-" + VALUE,
         "GOCSPX-" + VALUE,
         "SG." + VALUE + "." + VALUE,
+        "PGPASSWORD=" + VALUE + " psql",
+        "STRIPE_KEY=" + VALUE,
+        "ENCRYPTION_KEY = '" + VALUE + "'",
+        "db_pass=" + VALUE,
+        "credentials: " + VALUE,
+        "curl -s --user sam:" + VALUE + " example",
+        "Authorization: Basic " + VALUE + "==",
+        "gsk_" + VALUE,
+        "xai-" + VALUE,
+        "dop_v1_" + VALUE,
+        "shpat_" + VALUE,
+        "lin_api_" + VALUE,
+        "ntn_" + VALUE,
+        "figd_" + VALUE,
+        "dckr_pat_" + VALUE,
+        "hvs." + VALUE,
+        "ya29." + VALUE,
+        "AGE-SECRET-KEY-1" + VALUE.upper(),
+        "https://hooks.slack.com/services/T000/B000/x",
+        "https://discord.com/api/webhooks/1/x",
     ],
 )
 def test_more_kinds_of_keys_are_found(text):
@@ -197,7 +279,18 @@ def test_more_kinds_of_keys_are_found(text):
 
 @pytest.mark.parametrize(
     "text",
-    ["the keyboard: loose", "tokenizer=fast-one", "use --password-file instead", "-u nobody here"],
+    [
+        "the keyboard: loose",
+        "tokenizer=fast-one",
+        "use --password-file instead",
+        "-u nobody here",
+        "Tests pass: test_feed.py::test_1",
+        "Second pass: store.py:385 fixed",
+        "Basic tests/test_store_review.py2 run is green",
+        "git push -u origin:feature-branch-22",
+        "the primary key = customer_id",
+        "credentials: read from config2.json",
+    ],
 )
 def test_and_ordinary_text_still_passes(text):
     assert find_secret(text) is None
@@ -208,8 +301,36 @@ def test_a_key_across_the_cut_is_not_shown_or_stored(store, tmp_path):
     store.ask(1, "permission", "x " * 240 + KEYLIKE)
     with pytest.raises(Refused):
         store.owner = "x" * 30 + " " + KEYLIKE
+    store.retitle(1, "x " * 90 + KEYLIKE)
+    add(store, 2, "x " * 90 + KEYLIKE)
     assert KEYLIKE[4:16] not in str(store.snapshot())
     assert not in_file(tmp_path, KEYLIKE[4:16])
+
+
+@pytest.mark.parametrize(
+    "piece",
+    ["a_", "x1-", "a", "a.b-", "sk-", "eyJ", "eyJaaaaaaaa-", "https://", "https://a:"]
+    + ["curl ", "curl -u ", "password ", "password=", "A_KEY=", "\u200b", "🎉"],
+)
+def test_checking_a_huge_text_is_quick(piece):
+    text = piece * (60_000 // len(piece))
+    begin = time.perf_counter()
+    assert find_secret(text) is None
+    assert time.perf_counter() - begin < 0.5
+
+
+def test_a_key_behind_thousands_of_hidden_characters_is_found(store, tmp_path):
+    add(store, 1)
+    store.ask(1, "permission", "\u200b" * 6_000 + KEYLIKE)
+    assert not in_file(tmp_path, KEYLIKE[4:16])
+
+
+def test_a_title_is_kept_short_and_whole(store):
+    window = add(store, 1, "docs " + "x" * 60_000)
+    assert window["name"] == "docs"
+    assert add(store, 2, "tests \ud83d")["name"] == "tests"  # half an emoji, cut by someone else
+    store.retitle(2, "cakes \ud83d")
+    assert store.window(2)["name"] == "cakes"
 
 
 def test_a_folder_named_like_a_key_is_not_stored(store, tmp_path):
@@ -238,6 +359,8 @@ def test_clean_leaves_no_room_for_a_hidden_message():
     assert words.clean("hello" + selectors) == "hello"
     assert words.clean("hi" + "\u200c\u200d" * 20) == "hi"
     assert words.clean("a\ufe0fb") == "ab"
+    for unseen in "\U000e0080\U000e01f0\U000e0fff\u2065\ufff0\ufff8\u00ad\u061c\u206a\U0001d173":
+        assert words.clean(f"all{unseen} fine") == "all fine", hex(ord(unseen))
     for whole in (
         "👩\u200d👩\u200d👧",
         "❤\ufe0f",
@@ -269,9 +392,17 @@ def test_labels_cannot_be_copied_with_other_letters(store, text):
         store.post(1, text)
 
 
-def test_talking_about_the_page_is_fine(store):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the search box on the Perch page works now 🎉",
+        "I asked another Claude window - it is busy",
+        "there is a list on the Perch page \u2014 it is short",
+    ],
+)
+def test_talking_about_the_page_is_fine(store, text):
     add(store, 1)
-    store.post(1, "the search box on the Perch page works now 🎉")
+    store.post(1, text)
 
 
 @pytest.mark.parametrize("name", ["the-owner", "perch", "claude", "system"])
@@ -284,9 +415,10 @@ def test_more_names_a_window_cannot_take(store, name):
 
 def test_an_emoji_is_one_emoji(store):
     add(store, 1)
-    with pytest.raises(Refused):
-        store.rename(1, "wren", "🆂🅰🅼")
-    for one in ("👩🏽\u200d💻", "❤\ufe0f", "🇭🇷", "🏳\ufe0f\u200d🌈"):
+    for several in ("🆂🅰🅼", "🆂\u200d🅰\u200d🅼", "Ⓢ\u200dⒶ\u200dⓂ", "\U0001fffe"):
+        with pytest.raises(Refused):
+            store.rename(1, "wren", several)
+    for one in ("👩🏽\u200d💻", "❤\ufe0f", "🇭🇷", "🏳\ufe0f\u200d🌈", "\U0001fae1", "\U0001fa77"):
         assert store.rename(1, "wren", one)["emoji"] == one
 
 

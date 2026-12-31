@@ -35,13 +35,13 @@ EMOJI = """🐦 🦉 🦆 🦅 🦢 🦜 🐧 🐤 🦩 🦚 🐝 🦋 🐢 🐙
 🦎 🐌 🌵 🍄 🌻 🍀 🌈 ⭐ 🍉 🥝 🍋 🫐 🎈 🧩 🎸 🪁 🚲 ⛵""".split()
 
 NOT_NAMES = (*EVERYONE, "owner", "the-owner", "you", "perch", "claude", "system")
-_FORGED = re.compile(
-    r"(?:on the perch page(?:, to every window)?|another claude window)"
-    r"\s*[:;>|=~\u2010-\u2015\u2192-]"
-)
+_LABEL = r"(?:on the perch page(?:, to every window)?|another claude window)\s*"
+_FORGED = re.compile(rf"{_LABEL}[:;>|=~\u2192]|,\s*{_LABEL}[\u2010-\u2015-]")
 _FLAG = re.compile("[\U0001f1e6-\U0001f1ff]{2}")
+_LETTERS = re.compile("[\u2460-\u24ff\U0001f100-\U0001f1ff]")  # in a circle or a box
 
-_TABLES = """
+VERSION = 1  # of the tables
+_TABLES = f"""
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE windows (
     id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL, folder TEXT NOT NULL,
@@ -70,7 +70,7 @@ CREATE TABLE asks (
 CREATE TABLE clears (win INTEGER, kind TEXT, at REAL NOT NULL, PRIMARY KEY (win, kind));
 CREATE TABLE wakes (batch INTEGER PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE pairs (a INTEGER, b INTEGER, after_post INTEGER NOT NULL, PRIMARY KEY (a, b));
-PRAGMA user_version = 1;
+PRAGMA user_version = {VERSION};
 """
 
 Row = sqlite3.Row
@@ -78,6 +78,10 @@ Row = sqlite3.Row
 
 class Refused(Exception):
     """The feed said no. The text is safe to show and never contains what was refused."""
+
+
+class Newer(Exception):
+    """The file was written by a newer Perch."""
 
 
 class Store:
@@ -102,7 +106,10 @@ class Store:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA synchronous = NORMAL")
         with self._change():
-            if not self._one("PRAGMA user_version")[0]:
+            version = self._one("PRAGMA user_version")[0]
+            if version > VERSION:
+                raise Newer("The feed was written by a newer Perch, so this one leaves it alone.")
+            if not version:
                 for statement in _TABLES.split(";"):
                     self._db.execute(statement)
             # posts that were on their way when the server stopped
@@ -142,7 +149,7 @@ class Store:
         self, pid: int, session: str, cwd: str, title: str | None = None, source: str = "startup"
     ) -> dict[str, Any]:
         """Join, or keep the card this window already has."""
-        title = None if find_secret(title or "") else title
+        title = _title(title)
         folder = words.clean(re.split(r"[\\/]", cwd.rstrip("\\/"))[-1])
         folder = "" if find_secret(folder) else _cut(folder, 60)
         with self._change():
@@ -203,7 +210,7 @@ class Store:
         return self.now() if at is None else min(at, self.now())
 
     def retitle(self, pid: int, title: str | None) -> None:
-        title = None if find_secret(title or "") else title
+        title = _title(title)
         with self._change():
             row = self._row(pid)
             if row:
@@ -239,12 +246,16 @@ class Store:
             if row:
                 if left:  # a paused pair stays paused: leaving must not be a way out of it
                     self._clear("win = ? AND kind != 'runaway'", row["id"])
-                    self._miss(row)
+                    self._miss(row, "dropped")
                 self._set(row, away=int(left))
 
     def set_private(self, window_id: int, on: bool) -> None:
-        with self._change():
-            self._run("UPDATE windows SET private = ? WHERE id = ?", int(on), window_id)
+        with self._change():  # on every card of this talk, or an older one would bring it back
+            self._run(
+                "UPDATE windows SET private = ?"
+                " WHERE session = (SELECT session FROM windows WHERE id = ?)",
+                *(int(on), window_id),
+            )
 
     def set_card(
         self,
@@ -577,11 +588,12 @@ class Store:
         self._miss(row)
         self._set(row, closed_at=self.now(), state="idle")
 
-    def _miss(self, row: Row) -> None:
+    def _miss(self, row: Row, state: str = "missed") -> None:
+        """Missed posts come back when the window does. Dropped ones don't."""
         self._run(
-            "UPDATE deliveries SET state = 'missed'"
+            "UPDATE deliveries SET state = ?"
             " WHERE win = ? AND state IN ('waiting', 'held', 'sent')",
-            row["id"],
+            *(state, row["id"]),
         )
 
     def _reopen(self, pid: int, session: str) -> Row | None:
@@ -741,10 +753,9 @@ class Store:
             "emoji": row["emoji"],
             "text": row["text"],
             "to": [d["name"] for d in sent],
-            **{
-                state: [d["name"] for d in sent if d["state"] == state]
-                for state in ("waiting", "held", "missed")
-            },
+            "waiting": [d["name"] for d in sent if d["state"] == "waiting"],
+            "held": [d["name"] for d in sent if d["state"] == "held"],
+            "missed": [d["name"] for d in sent if d["state"] in ("missed", "dropped")],
             "reactions": [
                 {"emoji": r["emoji"], "count": r["count"], "mine": bool(r["mine"])}
                 for r in reactions
@@ -758,6 +769,11 @@ def _who(row: Row | None) -> dict[str, Any] | None:
 
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _title(title: str | None) -> str | None:
+    title = words.clean(title or "")
+    return None if find_secret(title) else _cut(title, 200) or None
 
 
 def _no_secrets(text: str) -> None:
@@ -778,11 +794,18 @@ def _plain(text: str) -> str:
     return "".join(ch for ch in parts if unicodedata.category(ch) != "Mn").casefold()
 
 
+def _picture(ch: str) -> bool:
+    kind = unicodedata.category(ch)  # older Pythons don't know the newest emoji
+    return kind == "So" or (kind == "Cn" and "\U0001f300" <= ch <= "\U0001fafd")
+
+
 def _emoji(text: str) -> str:
     """Exactly one emoji: a symbol, a flag, or several symbols joined into one picture."""
     emoji = words.clean(text)
     parts = [re.sub("[\ufe0f\U0001f3fb-\U0001f3ff]", "", part) for part in emoji.split("\u200d")]
-    one = all(len(part) == 1 and unicodedata.category(part) == "So" for part in parts)
+    one = all(len(part) == 1 and _picture(part) for part in parts)
+    if len(parts) > 1 and _LETTERS.search(emoji):  # letters in boxes show side by side
+        one = False
     if not _FLAG.fullmatch(emoji) and not (one and len(parts) <= 4):
         raise Refused("That isn't a single emoji.")
     return emoji
