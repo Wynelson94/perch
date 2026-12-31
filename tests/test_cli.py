@@ -58,10 +58,18 @@ def texts(feed):
 # what windows run
 
 
-@pytest.mark.parametrize("named", [True, False])
-def test_every_example_in_the_house_rules_works(feed, perch, named):
-    examples = re.findall(r"`(perch [^`]+)`", rules.text("Sam", "docs", "🐦", named))
-    assert len(examples) >= 7
+GUIDE = (server.HERE.parent / "skills/team/COMPANION-WINDOWS.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [rules.text("Sam", "docs", "🐦", True), rules.text("Sam", "docs", "🐦", False), GUIDE],
+    ids=["rules", "rules-without-a-name", "guide-for-teams"],
+)
+def test_every_example_that_windows_get_works(feed, perch, text):
+    examples = re.findall(r"`(perch [^`]+)`", text.replace("<your name>", "shop-lead"))
+    examples = [example for example in examples if example != "perch ask"]  # only its name
+    assert len(examples) >= 6
     for _ in range(12):  # there is a post 12 to react to
         feed.page_post("hello")
     for example in examples:

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from perch import __version__, catch, cli, hooks, server
+from perch import __version__, catch, cli, hooks, server, words
 
 PLUGIN = server.HERE.parent
 REPO = PLUGIN.parent
@@ -183,6 +183,21 @@ def test_the_helper_is_known_by_its_command():
     assert hooks._HELPER.search(one["command"])
 
 
+# /perch:team
+
+
+def test_only_a_person_can_set_up_a_team():
+    skill = (PLUGIN / "skills/team/SKILL.md").read_text(encoding="utf-8")
+    assert "\ndisable-model-invocation: true\n" in skill.split("---")[1]
+    assert "`${CLAUDE_SKILL_DIR}/COMPANION-WINDOWS.md`" in skill
+
+
+def test_the_guide_for_teams_knows_the_limits():
+    guide = (PLUGIN / "skills/team/COMPANION-WINDOWS.md").read_text(encoding="utf-8")
+    assert f"Perch cuts that after {words.NAME_MAX} characters" in guide
+    assert f"A post holds {words.POST_MAX} characters" in guide
+
+
 # the plugin itself
 
 
@@ -195,6 +210,14 @@ def test_the_names_and_versions_agree():
     assert plugin["version"] == __version__
     assert plugin["description"] == entry["description"] == market["description"]
     assert plugin["network"] == {"hosts": ["127.0.0.1"]}
+
+
+def test_claude_code_has_to_be_new_enough_for_every_event():
+    """An older one complains about an event it doesn't know, or loads none of the hooks."""
+    newest = {"PreSkillShellCommand": 332, "Interrupt": 335}  # 2.1.…, from its changelog
+    plugin = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    assert newest.keys() <= HOOKS.keys()
+    assert plugin["engines"] == {"claude-code": f">=2.1.{max(newest.values())}"}
 
 
 @pytest.mark.skipif(not (REPO / ".git").exists(), reason="needs the repository")
