@@ -46,6 +46,9 @@ def test_slug(title, name):
         ("@wren @wren's turn", ["wren"]),
         ("(@fix-the-header-2) and @types/node", ["fix-the-header-2"]),
         ("a lone @ sign", []),
+        ("the `@media` rule and `import @x` are for @wren", ["wren"]),
+        ("a lone ` and @wren", ["wren"]),
+        ("two or three of them: ``@x`` and ```\n@y\n```", []),
     ],
 )
 def test_mentions(text, names):

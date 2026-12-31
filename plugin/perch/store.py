@@ -32,6 +32,7 @@ PROMPTS = ("box", "plan", "permission")
 FROM_HOOKS = (*PROMPTS, "stopped")  # cards that go when the window goes on
 WINDOW_KINDS = (*FROM_HOOKS, "ask")
 ALL_AGENTS = "*"  # the window and its subagents
+SHOWN, GONE, PUT_AWAY = 0, 1, 2  # a card; the last one by hand, while its window still waits
 EVERYONE = ("all", "everyone")
 
 BIRDS = """wren finch heron lark swift raven owl crane dove egret falcon gull hawk ibis kestrel
@@ -515,8 +516,10 @@ class Store:
             row = self._here(pid) if kind == "ask" else self._row(pid)
             if row is None or row["away"]:
                 return
-            prompts = f"SELECT 1 FROM asks WHERE win = ? AND NOT cleared AND kind IN {PROMPTS}"
-            if late and self._one(prompts, row["id"]):
+            if row["private"]:
+                text = ""
+            prompts = f"SELECT 1 FROM asks WHERE win = ? AND cleared != ? AND kind IN {PROMPTS}"
+            if late and self._one(prompts, row["id"], GONE):
                 return
             overtaken = self._one(
                 "SELECT 1 FROM clears WHERE win = ? AND kind = ? AND at >= ?"
@@ -545,9 +548,9 @@ class Store:
             if row is None:
                 return
             for kind in kinds:
-                self._run(
+                self._run(  # with the columns named; the SQLite of Red Hat 9 needs that
                     "INSERT INTO clears VALUES (?, ?, ?, ?)"
-                    " ON CONFLICT DO UPDATE SET at = max(at, excluded.at)",
+                    " ON CONFLICT (win, kind, agent) DO UPDATE SET at = max(at, excluded.at)",
                     *(row["id"], kind, agent, at),
                 )
                 self._clear(
@@ -556,9 +559,14 @@ class Store:
                 )
 
     def clear_ask(self, ask_id: int) -> None:
+        """The person puts a card away. Its window still says that it waits, when it does."""
         with self._change():
             if not self._let_continue(ask_id):
-                self._clear("id = ?", ask_id)
+                self._run(
+                    f"UPDATE asks SET text = '', cleared = CASE WHEN kind IN {PROMPTS} THEN ?"
+                    " ELSE ? END WHERE id = ? AND NOT cleared",
+                    *(PUT_AWAY, GONE, ask_id),
+                )
 
     def allow_pair(self, ask_id: int) -> None:
         with self._change():
@@ -573,6 +581,7 @@ class Store:
         with self._lock:
             rows = self._all(
                 "SELECT * FROM posts WHERE (text LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')"
+                " AND (win IS NULL OR win NOT IN (SELECT id FROM windows WHERE private))"
                 " AND id < ? ORDER BY id DESC LIMIT ?",
                 *(like, like, before if before is not None else 2**62, max(1, min(limit, 200))),
             )
@@ -597,7 +606,8 @@ class Store:
                         "other": two,
                     }
                 )
-            blocked = {a["window"]["id"] for a in asks if a["window"] and a["kind"] in WINDOW_KINDS}
+            waits = f"SELECT win FROM asks WHERE cleared != ? AND kind IN {WINDOW_KINDS}"
+            blocked = {ask["win"] for ask in self._all(waits, GONE)}
             return {
                 "owner": self.owner,
                 "alerts": self.alerts,
@@ -776,7 +786,8 @@ class Store:
                     f"@{r['name']}" for r in rows if sender is None or r["id"] != sender["id"]
                 ]
                 now = f"Here now: {', '.join(others)}." if others else "No other window is here."
-                raise Refused(f"No window here is called @{name}. {now}")
+                code = "If that isn't meant as a name, put it in `backticks`."
+                raise Refused(f"No window here is called @{name}. {now} {code}")
             if sender is None or row["id"] != sender["id"]:
                 targets[row["id"]] = row
         return list(targets.values())
@@ -865,7 +876,11 @@ class Store:
         )
 
     def _clear(self, where: str, *args: Any) -> None:
-        self._run(f"UPDATE asks SET cleared = 1 WHERE NOT cleared AND {where}", *args)
+        """A question can be a whole command, so nothing of it is kept."""
+        self._run(
+            f"UPDATE asks SET cleared = ?, text = '' WHERE cleared != ? AND {where}",
+            *(GONE, GONE, *args),
+        )
 
     # what the page shows
 
@@ -882,15 +897,15 @@ class Store:
         }
         if row["private"]:
             return {**card, "private": True}
-        quiet = self.now() - max(row["card_at"], row["state_at"])
-        stale = card["state"] == "working" and quiet >= STALE_AFTER
+        updated, began = row["card_at"], row["state_at"]
+        stale = card["state"] == "working" and self.now() - max(updated, began) >= STALE_AFTER
         fields = ("folder", "job", "step", "total", "done", "next", "running")
         return {
             **card,
             "private": False,
             **{field: row[field] for field in fields},
             "card_at": row["card_at"] or None,
-            "stale_minutes": int(quiet // 60) if stale else None,
+            "stale_minutes": int((self.now() - (updated or began)) // 60) if stale else None,
         }
 
     def _sent(self, post: int | None) -> list[Row]:

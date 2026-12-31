@@ -556,6 +556,31 @@ def test_a_question_without_a_box_stays_until_it_is_cleared(store):
     assert asks(store) == []
 
 
+def test_nothing_of_a_question_is_kept_when_it_is_gone(store):
+    """It can be a whole command, and nobody needs it any more."""
+    add(store, 1)
+    for kind, text in (("permission", "Wants to run: one"), ("box", "two"), ("ask", "three")):
+        store.ask(1, kind, text)
+    store.clear_asks(1, ["permission"])
+    store.clear_ask(asks(store)[0]["id"])
+    store.end(1)
+    assert {row["text"] for row in store._all("SELECT text FROM asks")} == {""}
+
+
+@pytest.mark.parametrize("kind", ["box", "plan", "permission"])
+def test_a_card_put_away_by_hand_changes_nothing_in_the_window(store, clock, kind):
+    """It still waits there, and the person must not hear of that too late."""
+    add(store, 1)
+    busy(store, 1)
+    store.ask(1, kind, "Which color?")
+    store.clear_ask(asks(store)[0]["id"])
+    clock.tick(6)
+    store.ask(1, "permission", "Claude Code's own notice", late=True)
+    assert asks(store) == [] and card(store, 1)["state"] == "waiting"
+    store.clear_asks(1)
+    assert card(store, 1)["state"] == "working"
+
+
 def test_oldest_question_first_and_closing_clears(store, clock):
     add(store, 1)
     add(store, 2)
@@ -628,6 +653,18 @@ def test_a_card_goes_stale_only_while_working(store, clock):
     assert card(store, 1)["stale_minutes"] is None
 
 
+def test_an_overdue_card_shows_its_whole_age(store, clock):
+    """And not only the time since this turn began."""
+    add(store, 1)
+    store.set_card(1, job="Yesterday's job", step=3, total=3)
+    clock.tick(180 * 60)
+    busy(store, 1)
+    clock.tick(899)
+    assert card(store, 1)["stale_minutes"] is None
+    clock.tick(1)
+    assert card(store, 1)["stale_minutes"] == 195
+
+
 def test_an_older_state_never_overrides_a_newer_one(store, clock):
     add(store, 1)
     begin = clock()
@@ -654,6 +691,20 @@ def test_private_hides_everything_but_name_and_state(store):
     store.set_private(window["id"], False)
     assert card(store, 1)["job"] == "Client work"
     assert asks(store)[0]["text"] == "Client question"
+
+
+def test_a_private_windows_posts_and_new_questions_are_hidden_too(store):
+    window = add(store, 1, "docs")
+    add(store, 2, "tests")
+    store.post(1, "The client is happy")
+    store.post(2, "@docs which client?")
+    store.set_private(window["id"], True)
+    assert [post["text"] for post in store.posts()] == ["@docs which client?"]
+    assert store.posts("happy") == []
+    store.ask(1, "box", "Tell the client?")
+    assert "" in [row["text"] for row in store._all("SELECT text FROM asks")]
+    store.set_private(window["id"], False)
+    assert len(store.posts()) == 2
 
 
 def test_a_window_that_left_is_nowhere_until_it_joins_again(store):
