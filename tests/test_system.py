@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
 
@@ -17,7 +18,15 @@ SOURCE = Path(system.__file__).parent
 def test_alive_knows_a_running_process_from_an_ended_one(dead_pid):
     assert system.alive(os.getpid())
     assert not system.alive(dead_pid)
-    assert not system.alive(0) and not system.alive(-1)
+    assert not system.alive(0) and not system.alive(-1) and not system.alive(2**40)
+
+
+def test_when_the_computer_started():
+    """Checked against what the system itself says, where it says so."""
+    assert time.time() - system.started_at() > 0
+    if sys.platform == "darwin":
+        said = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True)
+        assert abs(int(said.stdout.split("sec = ")[1].split(",")[0]) - system.started_at()) < 60
 
 
 def test_a_process_of_another_account_counts_as_alive():

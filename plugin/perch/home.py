@@ -35,7 +35,13 @@ def write_private(path: Path, text: str) -> None:
         os.open(new, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w", encoding="utf-8"
     ) as f:
         f.write(text)
-    os.replace(new, path)
+    for tries in range(50):
+        try:
+            return os.replace(new, path)
+        except PermissionError:  # on Windows, while someone reads the old one
+            if tries == 49:
+                raise
+            time.sleep(0.02)
 
 
 def key() -> str:
@@ -50,7 +56,8 @@ def key() -> str:
         if len(text) == 64:
             return text
         time.sleep(0.02)
-    raise RuntimeError(f"{path} is damaged. Delete it and Perch makes a new one.")
+    write_private(path, secrets.token_hex(32))  # nobody is going to fill it any more
+    return path.read_text(encoding="utf-8").strip()
 
 
 def sign(key: str, text: bytes) -> str:
@@ -58,6 +65,7 @@ def sign(key: str, text: bytes) -> str:
     return hmac.new(key.encode(), text, hashlib.sha256).hexdigest()
 
 
-def proof(nonce: str) -> str:
-    """What the server answers to show it knows the key without sending it."""
-    return sign(key(), f"hello:{nonce}".encode())
+def proof(key: str, nonce: str, client: int, server: int) -> str:
+    """What the server answers to show it knows the key without sending it. The two ends of the
+    connection are part of it, so a stranger in the middle can't pass on a proof made for them."""
+    return sign(key, f"hello:{nonce}:{client}:{server}".encode())

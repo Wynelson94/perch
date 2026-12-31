@@ -24,8 +24,8 @@ def start(feed, pid=ME, title=None, source="startup"):
     return feed.start(pid, f"session-{pid}", f"/work/folder{pid}", title, source)
 
 
-def listen(feed, pid=ME, started=1.0, wait=0.0):
-    return feed.listen(pid, f"session-{pid}", f"/work/folder{pid}", started, wait=wait)
+def listen(feed, pid=ME, started=1.0, wait=0.0, got=None):
+    return feed.listen(pid, f"session-{pid}", f"/work/folder{pid}", started, got, wait=wait)
 
 
 def names(feed):
@@ -64,10 +64,116 @@ def test_waiting_posts_come_with_the_prompt_only_when_no_helper_listens(feed):
     start(feed, title="docs")
     feed.page_post("@docs one")
     assert feed.turn(ME, "session", None)["lines"] == ["Sam, on the Perch page: @docs one"]
+    feed.rest(ME)
     listen(feed)
     feed.page_post("@docs two")
     assert feed.turn(ME, "session", None) == {}
-    assert listen(feed) == {"lines": ["Sam, on the Perch page: @docs two"]}
+    assert listen(feed)["lines"] == ["Sam, on the Perch page: @docs two"]
+
+
+@pytest.mark.parametrize("sign", ["asks", "moved", "rest"])
+def test_posts_that_came_with_a_prompt_count_once_the_turn_goes_on(feed, clock, sign):
+    """Esc while the hook runs puts the prompt back into the box, and what the hook said is gone."""
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    before = clock()
+    clock.tick(1)
+    assert feed.turn(ME, "session", None)["lines"]
+    feed.moved(ME, ["permission"], at=before)  # a report from the turn before, late
+    clock.tick(1)
+    assert feed.turn(ME, "session", None)["lines"]  # typed again after Esc
+    clock.tick(1)
+    if sign == "asks":
+        feed.asks(ME, "box", "Which?")
+    elif sign == "moved":
+        feed.moved(ME, ["permission"])
+    else:
+        feed.rest(ME)
+    assert feed.turn(ME, "session", None) == {}
+
+
+def test_a_post_counts_only_once_the_helper_has_printed_it(feed):
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    lost = listen(feed, started=1.0)  # stopped before it could print this
+    assert lost["lines"]
+    again = listen(feed, started=2.0)
+    assert again["lines"] == lost["lines"] and again["batch"] != lost["batch"]
+    assert listen(feed, started=1.0, got=lost["batch"]) == {"quiet": True}  # not that batch
+    again = listen(feed, started=2.0)
+    assert again["lines"] == lost["lines"]
+    assert listen(feed, started=2.0, got=again["batch"]) == {}
+    assert listen(feed, started=3.0) == {}
+
+
+def test_a_printed_post_is_not_repeated_after_a_restart(tmp_path, feed, clock):
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    batch = listen(feed)["batch"]
+    feed.store.close()
+    after = Feed(Store(tmp_path / "feed.db", now=clock))
+    assert listen(after, got=batch) == {}
+
+
+@pytest.mark.parametrize("way", ["helper", "prompt"])
+def test_a_post_on_its_way_when_the_server_stopped_is_offered_again(tmp_path, feed, clock, way):
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    hand = {"helper": listen, "prompt": lambda feed: feed.turn(ME, "session", None)}[way]
+    lines = hand(feed)["lines"]
+    feed.store.close()
+    after = Feed(Store(tmp_path / "feed.db", now=clock))
+    assert hand(after)["lines"] == lines
+
+
+def test_a_first_prompt_and_a_helper_that_is_just_starting_bring_a_post_once(feed, clock):
+    start(feed, title="docs")
+    feed.page_post("@docs one")
+    assert feed.turn(ME, "session", None)["lines"]
+    assert listen(feed) == {}
+    clock.tick(1)
+    feed.turn(ME, "session", None)  # but when that prompt went back into the box
+    assert listen(feed)["lines"]
+
+
+def test_a_heap_of_posts_comes_in_portions(feed):
+    """Claude Code puts long hook output into a file and shows only the beginning."""
+    start(feed, title="docs")
+    for n in range(30):
+        feed.page_post(f"@docs {n} " + "x" * 480)
+    seen = []
+    while lines := feed.turn(ME, "session", None).get("lines"):
+        assert sum(len(line) + 1 for line in lines) <= 9_000
+        seen += [line for line in lines if not line.startswith("…")]
+        feed.rest(ME)
+    assert [int(line.split("@docs ")[1].split()[0]) for line in seen] == list(range(30))
+
+
+def test_no_posts_for_a_window_whose_hooks_do_not_answer(feed):
+    """The safety catch is one of the hooks. Without them a post must not arrive."""
+    listen(feed)  # its helper runs, but no hook has said anything yet
+    name = names(feed)[0]
+    feed.page_post(f"@{name} hello")
+    assert "lines" not in listen(feed)
+    feed.turn(ME, "session", None)
+    got = listen(feed)
+    assert got["lines"]
+    feed.rest(ME)
+    feed.page_post(f"@{name} wake up")
+    got = listen(feed, got=got["batch"])
+    assert got["lines"]
+    feed.page_post(f"@{name} and this")  # nothing was heard since the wake-up
+    assert "lines" not in listen(feed, got=got["batch"])
+    feed.turn(ME, "session", None)
+    assert listen(feed)["lines"] == [f"Sam, on the Perch page: @{name} and this"]
+
+
+def test_a_call_that_brings_nothing_new_is_no_change(feed):
+    start(feed, title="docs")
+    listen(feed)
+    seen = feed.next_change(-1, 0)
+    listen(feed)
+    assert feed.next_change(seen, 0) == seen
 
 
 def test_a_waiting_helper_gets_a_post_at_once(feed):
@@ -90,11 +196,30 @@ def test_the_newer_of_two_helpers_gets_the_posts(feed):
     helper.start()
     time.sleep(0.1)
     assert listen(feed, started=2.0) == {}
-    helper.join(5)
+    helper.join(1)
     assert old == [{"quiet": True}]
     feed.page_post("@docs hello")
     assert listen(feed, started=1.0) == {"quiet": True}
     assert "lines" in listen(feed, started=2.0)
+
+
+def test_a_helper_with_a_clock_ahead_does_not_silence_the_next_one(feed):
+    start(feed, title="docs")
+    listen(feed, started=time.time() + 9_000)
+    time.sleep(0.01)
+    assert listen(feed, started=time.time()) == {}
+
+
+def test_a_window_that_goes_while_its_helper_waits(feed):
+    start(feed, title="docs")
+    got = []
+    helper = threading.Thread(target=lambda: got.append(listen(feed, wait=5)))
+    helper.start()
+    time.sleep(0.1)
+    feed._helpers.clear()  # as the sweep does
+    feed._touch()
+    helper.join(5)
+    assert got == [{"quiet": True}]
 
 
 def test_a_helper_that_is_gone_does_not_swallow_a_post(feed):
@@ -138,9 +263,14 @@ def test_the_sweep_closes_windows_that_are_gone_and_tidies_their_files(feed, dea
     start(feed, pid=dead_pid, title="gone")
     for pid in (ME, dead_pid):
         home.run_file(pid, "catch").touch()
+    fresh, old = (home.run_file(ME, f"catch.{n}.new") for n in (1, 2))  # half-written
+    fresh.touch()
+    old.touch()
+    os.utime(old, (1, 1))
     feed.sweep()
     assert names(feed) == ["docs"]
     assert home.run_file(ME, "catch").exists() and not home.run_file(dead_pid, "catch").exists()
+    assert fresh.exists() and not old.exists()
 
 
 def test_alone_only_without_windows_and_pages(feed):
@@ -191,6 +321,17 @@ def test_posting_says_who_gets_it(feed):
     assert "on hold" in feed.post(ME, "@tests done")["text"]
 
 
+def test_an_owner_without_a_name_is_named_properly_in_a_sentence(tmp_path):
+    feed = Feed(Store(tmp_path / "feed.db"))
+    start(feed, title="docs")
+    feed.ask(ME, "Which color?")
+    assert "waiting on the owner" in feed.read(ME)["text"]
+    with pytest.raises(Refused, match="Only the owner posts"):
+        feed.post(ME, "@all hello")
+    with pytest.raises(Refused, match="Only the owner can"):
+        feed.private(ME, False)
+
+
 def test_leaving_and_joining_again(feed):
     start(feed, title="docs")
     feed.leave(ME)
@@ -203,6 +344,6 @@ def test_a_one_time_code(feed, monkeypatch):
     code = feed.code()["code"]
     assert feed.enter(code) and not feed.enter(code) and not feed.enter("") and not feed.enter("x")
     code = feed.code()["code"]
-    real = time.monotonic
-    monkeypatch.setattr(time, "monotonic", lambda: real() + 61)
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 61)
     assert not feed.enter(code)

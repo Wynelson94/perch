@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
 import secrets
-import select
+import signal
 import socket
 import socketserver
 import sys
@@ -19,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, home, system
 from .feed import Feed
-from .store import Refused, Store
+from .store import Newer, Refused, Store
 
 ADDRESS = "127.0.0.1"  # this computer only; never a setting
 FIRST_PORT, PORTS = 47717, 10
@@ -59,7 +61,7 @@ WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "moved": (Feed.moved, {"pid": int, "kinds": list, "at?": float}),
     "rest": (Feed.rest, {"pid": int, "at?": float}),
     "end": (Feed.end, {"pid": int}),
-    "listen": (Feed.listen, {**_WHO, "started": float}),
+    "listen": (Feed.listen, {**_WHO, "started": float, "got?": int}),
     "post": (Feed.post, {"pid": int, "text": str}),
     "card": (
         Feed.card,
@@ -99,11 +101,14 @@ class Perch(ThreadingHTTPServer):
 
     def __init__(self, idle_exit: float = 600.0, sweep_every: float = 5.0) -> None:
         self.idle_exit, self.sweep_every = idle_exit, sweep_every
-        held = system.lock(home.home() / "server.lock")
+        self.folder = home.home()
+        held = system.lock(self.folder / "server.lock")
         if held is None:
             raise Busy
         self._held = held  # before the database is touched
-        self.feed = Feed(Store(home.home() / "feed.db"))
+        store = Store(self.folder / "feed.db")
+        store.close_older(system.started_at())
+        self.feed = Feed(store)
         self.key = home.key()
         self.files = {
             path: ((HERE / "web" / name).read_bytes(), kind)
@@ -122,7 +127,7 @@ class Perch(ThreadingHTTPServer):
                     raise
         self.port = int(self.server_address[1])
         self.page_key = secrets.token_hex(32)  # kept nowhere else, so it ends with this server
-        home.write_private(home.home() / "port", str(self.port))
+        home.write_private(self.folder / "port", str(self.port))
 
     def server_bind(self) -> None:
         if sys.platform == "win32":
@@ -151,7 +156,9 @@ class Perch(ThreadingHTTPServer):
             with self._working:
                 self._working.wait_for(lambda: self._requests == 0, 2)
             self.server_close()
-            (home.home() / "port").unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # after a deleted folder it can be another server's
+                if (self.folder / "port").read_text(encoding="utf-8") == str(self.port):
+                    (self.folder / "port").unlink()
             self._let_go()
 
     def _let_go(self) -> None:
@@ -167,9 +174,25 @@ class Perch(ThreadingHTTPServer):
             time.sleep(self.sweep_every)
             if self.feed.closing:
                 return
-            self.feed.sweep()
-            if self.feed.alone_for() > self.idle_exit:
-                self.stop()
+            try:
+                if not self._still_ours() or self.feed.alone_for() > self.idle_exit:
+                    self.stop()
+                else:
+                    self.feed.sweep()
+            except Exception:
+                self.handle_error(None, None)
+
+    def _still_ours(self) -> bool:
+        """Windows find the server through these files. When the key was deleted or replaced they
+        can't use this one any more, and the next one needs its place."""
+        try:
+            if (self.folder / "key").read_text(encoding="utf-8").strip() != self.key:
+                return False
+        except FileNotFoundError:
+            return False
+        if not (self.folder / "port").exists():
+            home.write_private(self.folder / "port", str(self.port))
+        return True
 
     def count(self, change: int) -> None:
         with self._working:
@@ -179,7 +202,7 @@ class Perch(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    timeout = 60
+    timeout = 5  # until a key was shown; then it is 60
     server: Perch
     signature = ""
 
@@ -222,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(409, {"error": str(e)})
         except _Stop as e:
             self._reply(e.status, {"error": str(e)})
-        except ValueError:
+        except (ValueError, OverflowError):
             self._reply(400, {"error": "Perch doesn't understand that request."})
         except OSError:  # the other side hung up
             raise
@@ -242,7 +265,8 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(200, *self.server.files[path])
         elif method == "GET" and path == "/api/hello":
             nonce = parse_qs(url.query).get("n", [""])[0][:100]
-            self._reply(200, {"perch": __version__, "proof": home.proof(nonce)})
+            proof = home.proof(self.server.key, nonce, self.client_address[1], self.server.port)
+            self._reply(200, {"perch": __version__, "proof": proof})
         elif self.headers.get("Service-Worker"):
             self._reply(200, NO_WORKER, "text/javascript; charset=utf-8")
         elif method == "POST" and path == "/api/page/enter":
@@ -263,19 +287,21 @@ class Handler(BaseHTTPRequestHandler):
             raise _Stop(404, "There is nothing here.")
 
     def _body(self) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
-        if not 0 <= length <= BODY_MAX:
-            self.close_connection = True
+        given = self.headers.get("Content-Length") or "0"
+        clear = given.isascii() and given.isdigit() and not self.headers.get("Transfer-Encoding")
+        if clear and len(given) < 10 and int(given) <= BODY_MAX:
+            return self.rfile.read(int(given))
+        self.close_connection = True  # or the rest would be read as the next request
+        if clear:
             raise _Stop(413, "That is too much at once.")
-        return self.rfile.read(length)
+        raise _Stop(400, "Perch doesn't understand that request.")
 
     def _same_site(self) -> None:
         """Another website open in the browser must not reach Perch, even by a trick with names."""
-        hosts = {f"{name}:{self.server.port}" for name in (ADDRESS, "localhost")}
-        origin = self.headers.get("Origin")
+        host = f"{ADDRESS}:{self.server.port}"
         if (
-            self.headers.get("Host") not in hosts
-            or (origin is not None and origin not in {f"http://{host}" for host in hosts})
+            self.headers.get("Host") != host
+            or self.headers.get("Origin") not in (None, f"http://{host}")
             or self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none")
         ):
             raise _Stop(403, "Not from here.")
@@ -283,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
     def _allow(self, given: str, wanted: str) -> None:
         if not _same(given, wanted):
             raise _Stop(403, "Not without the key.")
+        self.connection.settimeout(60)
 
     def _from_page(self, body: bytes) -> None:
         """The page never sends its key: it signs each request with it. The answer is signed too,
@@ -321,12 +348,18 @@ class Handler(BaseHTTPRequestHandler):
             raise
 
     def _gone(self) -> bool:
-        """Whether the other side has hung up."""
+        """Whether the other side has hung up. Not with select(), which fails once many files
+        are open."""
+        before = self.connection.gettimeout()
         try:
-            waiting = select.select([self.connection], [], [], 0)[0]
-            return bool(waiting) and self.connection.recv(1, socket.MSG_PEEK) == b""
+            self.connection.settimeout(0)
+            return bool(self.connection.recv(1, socket.MSG_PEEK) == b"")
+        except BlockingIOError:
+            return False
         except OSError:
             return True
+        finally:
+            self.connection.settimeout(before)
 
     def _page(self, method: str, name: str, query: dict[str, list[str]], body: bytes) -> None:
         feed = self.server.feed
@@ -336,9 +369,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and name == "state":
             self._reply(200, feed.state())
         elif method == "GET" and name == "posts":
-            before = int(query["before"][0]) if "before" in query else None
-            limit = int(query.get("limit", ["50"])[0])
-            found = feed.store.posts(query.get("q", [""])[0], before, limit)
+            before = _number(query["before"][0]) if "before" in query else None
+            limit = _number(query.get("limit", ["50"])[0])
+            found = feed.store.posts(query.get("q", [""])[0][:200], before, limit)
             self._reply(200, {"posts": found})
         elif method == "GET" and name == "live":
             self._live()
@@ -365,6 +398,14 @@ def _same(given: str, wanted: str) -> bool:
     return compare_digest(given.encode(), wanted.encode())
 
 
+def _number(given: Any) -> int:
+    """Nothing in Perch counts further than this, and the database can't either."""
+    number = int(given)
+    if abs(number) >= 2**31:
+        raise ValueError
+    return number
+
+
 def _fields(body: bytes, wanted: Fields) -> dict[str, Any]:
     """Only the known fields, each of the right type. Newer clients may send more."""
     given = json.loads(body)
@@ -377,8 +418,10 @@ def _fields(body: bytes, wanted: Fields) -> dict[str, Any]:
             continue
         if kind is float and type(value) is int:
             value = float(value)
-        if type(value) is not kind:
+        if type(value) is not kind or (isinstance(value, float) and not math.isfinite(value)):
             raise ValueError
+        if kind is int:
+            value = _number(value)
         if isinstance(value, list) and not all(type(item) is str for item in value):
             raise ValueError
         fields[name.rstrip("?")] = value
@@ -390,5 +433,13 @@ def serve() -> int:
         perch = Perch()
     except Busy:
         return 0
+    except Newer as e:
+        print(e, file=sys.stderr)
+        return 1
+
+    def stop(*_: Any) -> None:  # in its own thread, because it waits for this one
+        threading.Thread(target=perch.stop, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
     perch.run()
     return 0

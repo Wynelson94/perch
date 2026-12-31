@@ -22,6 +22,7 @@ from . import words
 from .keycheck import find_secret
 
 STALE_AFTER = 15 * 60
+PORTION = 8_000  # characters at once; Claude Code puts longer hook output into a file
 WAKES_PER_HOUR = 10
 PAIR_POSTS, PAIR_SECONDS = 6, 10 * 60
 CARD_LIMITS = {"job": 120, "done": 400, "next": 200}
@@ -47,7 +48,7 @@ CREATE TABLE windows (
     id INTEGER PRIMARY KEY, pid INTEGER NOT NULL, session TEXT NOT NULL, folder TEXT NOT NULL,
     title TEXT, name TEXT NOT NULL, emoji TEXT NOT NULL,
     state TEXT NOT NULL, state_at REAL NOT NULL, heard_at REAL NOT NULL DEFAULT 0,
-    told INTEGER NOT NULL DEFAULT 0,
+    told INTEGER NOT NULL DEFAULT 0, hooks INTEGER NOT NULL DEFAULT 0,
     private INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, closed_at REAL,
     job TEXT, step INTEGER, total INTEGER, done TEXT, next TEXT, card_at REAL NOT NULL DEFAULT 0
 );
@@ -88,7 +89,6 @@ class Store:
     def __init__(self, path: Path | str, now: Callable[[], float] = time.time) -> None:
         self.now = now
         self._lock = threading.RLock()
-        self._woken: dict[int, int] = {}  # window: the batch that woke it, until it arrives
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
         self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self._db.row_factory = Row
@@ -112,8 +112,6 @@ class Store:
             if not version:
                 for statement in _TABLES.split(";"):
                     self._db.execute(statement)
-            # posts that were on their way when the server stopped
-            self._run("UPDATE deliveries SET state = 'waiting' WHERE state = 'sent'")
 
     def close(self) -> None:
         with self._lock:
@@ -158,6 +156,14 @@ class Store:
             private = bool(other_talk and row is not None and row["private"]) or bool(
                 self._one("SELECT 1 FROM windows WHERE session = ? AND private", session)
             )
+            if source == "fork":  # nothing says which window was forked, so its folder has to do
+                private = private or bool(
+                    self._one(
+                        "SELECT 1 FROM windows WHERE private AND folder = ?"
+                        " AND (closed_at IS NULL OR closed_at > ?)",
+                        *(folder, self.now() - 3600),
+                    )
+                )
             if row is not None and (source == "startup" or other_talk):
                 self._close(row)
                 row = None
@@ -179,6 +185,8 @@ class Store:
                 self._retitle(row, title)
             if private:
                 self._run("UPDATE windows SET private = 1 WHERE id = ?", win)
+            if source != "listen":  # a hook reported it
+                self._run("UPDATE windows SET hooks = 1 WHERE id = ?", win)
             return self._public(self._one("SELECT * FROM windows WHERE id = ?", win))
 
     def window(self, pid: int) -> dict[str, Any] | None:
@@ -194,14 +202,14 @@ class Store:
         self._update(pid, told=1)
 
     def set_state(self, pid: int, state: str, at: float | None = None) -> None:
-        """Reports can arrive out of order, so an older one is ignored."""
+        """What a hook reports. Reports can arrive out of order, so an older one is ignored."""
         if state not in ("working", "idle"):
             raise ValueError("unknown state")
         at = self._when(at)
         with self._change():
             row = self._row(pid)
             if row and at >= row["heard_at"]:
-                self._set(row, heard_at=at)
+                self._set(row, heard_at=at, hooks=1)
                 if state != row["state"]:
                     self._set(row, state=state, state_at=at)
 
@@ -233,6 +241,14 @@ class Store:
                         raise Refused(f"{emoji} is taken by @{other['name']}.")
             self._set(row, name=wanted, emoji=emoji or row["emoji"])
             return self._public(self._row(pid) or row)
+
+    def close_older(self, started: float) -> None:
+        """Close the windows last heard from before the computer started. Their process numbers
+        can belong to other programs by now."""
+        with self._change():
+            for row in self._open_rows():
+                if max(row["state_at"], row["heard_at"], row["card_at"]) < started:
+                    self._close(row)
 
     def end(self, pid: int) -> None:
         with self._change():
@@ -339,10 +355,12 @@ class Store:
                 self._run("INSERT INTO reactions VALUES (?, ?, ?)", post_id, who, emoji)
 
     def take(self, pid: int) -> list[str]:
-        """Lines this window may get now. An idle one is only woken by a post that may wake it."""
+        """Lines this window may get now. An idle one is only woken by a post that may wake it.
+        Without its hooks it gets nothing, because the safety catch is one of them: after a
+        wake-up one has to be heard from first."""
         with self._change():
             row = self._row(pid)
-            if row is None or row["away"]:
+            if row is None or row["away"] or not row["hooks"]:
                 return []
             waiting = self._all(
                 "SELECT d.post, d.wakes, p.* FROM deliveries d JOIN posts p ON p.id = d.post"
@@ -358,35 +376,46 @@ class Store:
                     if "limited" not in reasons or not self._may_wake(row):
                         return []
                     self._run("INSERT INTO wakes VALUES (?, ?)", batch, self.now())
-                self._set(row, state="working", state_at=self.now(), heard_at=self.now())
-                self._woken[pid] = batch
-            self._run(
-                "UPDATE deliveries SET state = 'sent', batch = ?"
-                " WHERE win = ? AND state = 'waiting'",
-                *(batch, row["id"]),
-            )
-            return [line for w in waiting for line in words.lines(self._label(w), w["text"])]
+                self._set(row, state="working", state_at=self.now(), heard_at=self.now(), hooks=0)
+            taken: list[str] = []
+            for w in waiting:
+                lines = words.lines(self._label(w), w["text"])
+                if taken and sum(len(line) + 1 for line in taken + lines) > PORTION:
+                    break
+                taken += lines
+                self._run(
+                    "UPDATE deliveries SET state = 'sent', batch = ? WHERE post = ? AND win = ?",
+                    *(batch, w["post"], row["id"]),
+                )
+            return taken
 
-    def arrived(self, pid: int) -> None:
-        """The last take reached the window."""
+    def on_its_way(self, pid: int) -> int:
+        """The number of the last take, for the receipt."""
+        with self._lock:
+            row = self._row(pid)
+            sent = "SELECT coalesce(max(batch), 0) FROM deliveries WHERE state = 'sent' AND win = ?"
+            return int(self._one(sent, row["id"])[0]) if row else 0
+
+    def arrived(self, pid: int, batch: int | None = None) -> None:
+        """This take reached the window, or without a number: all of them."""
         with self._change():
-            self._settle(pid, "given")
-            self._woken.pop(pid, None)
+            self._settle(pid, "given", batch)
 
     def give_back(self, pid: int) -> None:
-        """The last take never reached the window: offer it again, and undo the wake-up."""
+        """What was never confirmed didn't reach the window: offer it again. If it was to wake the
+        window, that didn't happen either."""
         with self._change():
-            self._settle(pid, "waiting")
-            batch = self._woken.pop(pid, None)
-            if batch is not None:
+            row, batch = self._row(pid), self.on_its_way(pid)
+            if row and batch and not row["hooks"]:
                 self._run("DELETE FROM wakes WHERE batch = ?", batch)
-                self._update(pid, state="idle")
+                self._set(row, state="idle", hooks=1)
+            self._settle(pid, "waiting")
 
-    def _settle(self, pid: int, state: str) -> None:
+    def _settle(self, pid: int, state: str, batch: int | None = None) -> None:
         self._run(
-            "UPDATE deliveries SET state = ? WHERE state = 'sent' AND win IN"
-            " (SELECT id FROM windows WHERE pid = ? AND closed_at IS NULL)",
-            *(state, pid),
+            "UPDATE deliveries SET state = ? WHERE state = 'sent' AND coalesce(? = batch, 1)"
+            " AND win IN (SELECT id FROM windows WHERE pid = ? AND closed_at IS NULL)",
+            *(state, batch, pid),
         )
 
     # questions and other cards under "Needs you"
@@ -488,10 +517,11 @@ class Store:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield
+                self._db.execute("COMMIT")
             except BaseException:
-                self._db.execute("ROLLBACK")
+                if self._db.in_transaction:  # or everything after this would never be saved
+                    self._db.execute("ROLLBACK")
                 raise
-            self._db.execute("COMMIT")
 
     def _run(self, sql: str, *args: Any) -> sqlite3.Cursor:
         return self._db.execute(sql, args)
@@ -621,7 +651,8 @@ class Store:
         targets = []
         for name in names:
             if name in EVERYONE:
-                raise Refused(f"Only {self._owner} posts to everyone. Name the windows instead.")
+                only = f"Only {self.owner or 'the owner'} posts to everyone."
+                raise Refused(f"{only} Name the windows instead.")
             if name in here and (sender is None or here[name]["id"] != sender["id"]):
                 targets.append(here[name])
             elif name not in here and name not in owner:

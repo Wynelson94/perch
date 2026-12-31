@@ -11,6 +11,7 @@ import http.server
 import json
 import os
 import socket
+import socketserver
 import threading
 import time
 
@@ -206,7 +207,10 @@ def test_what_another_program_left_in_the_browser_goes_away(run, visit):
         def log_message(self, *args):
             pass
 
-    with http.server.ThreadingHTTPServer(("127.0.0.1", port), Other) as other:
+    class Quiet(http.server.ThreadingHTTPServer):
+        server_bind = socketserver.TCPServer.server_bind  # the usual one asks for a network name
+
+    with Quiet(("127.0.0.1", port), Other) as other:
         threading.Thread(target=other.serve_forever, daemon=True).start()
         page = visit(run.address, ready="p")
         page.js("navigator.serviceWorker.register('/sw.js')")

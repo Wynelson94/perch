@@ -7,6 +7,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
 from typing import IO, Any
@@ -21,7 +22,7 @@ _started: list[subprocess.Popen[bytes]] = []
 def alive(pid: int) -> bool:
     """Whether a process is running. On Windows os.kill(pid, 0) would END it, so nothing else in
     Perch may call os.kill."""
-    if pid <= 0:
+    if not 0 < pid < 2**31:
         return False
     if sys.platform == "win32":
         import ctypes
@@ -45,6 +46,15 @@ def alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def started_at() -> float:
+    """When this computer started."""
+    if sys.platform == "win32":
+        return time.time() - time.monotonic()
+    if sys.platform == "linux":
+        return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.time() - time.clock_gettime(time.CLOCK_MONOTONIC)  # goes on while a Mac sleeps
 
 
 def same_account(port: int) -> bool:
@@ -85,9 +95,11 @@ def lock(path: Path) -> IO[bytes] | None:
 
 
 def start_server() -> None:
-    """Start it on its own, so it outlives the window that happened to need it first."""
+    """Start it on its own, so it outlives the window that happened to need it first. -E, -s and
+    -S keep out code that isn't Python's or Perch's, such as a project's own json.py."""
+    forget_ended()
     main = Path(__file__).resolve().parent.parent / "main.py"
-    command = [sys.executable, "-X", "utf8", str(main), "serve"]
+    command = [sys.executable, "-E", "-s", "-S", "-X", "utf8", str(main), "serve"]
     options: dict[str, Any] = {"stdin": subprocess.DEVNULL, "cwd": str(home())}
     log = home() / "server.log"
     mode = os.O_CREAT | os.O_WRONLY | (os.O_APPEND if _small(log) else os.O_TRUNC)
@@ -103,6 +115,11 @@ def start_server() -> None:
         else:
             child = subprocess.Popen(command, start_new_session=True, **options)
     _started.append(child)
+
+
+def forget_ended() -> None:
+    """Let go of servers that have ended. The system keeps a trace of each until then."""
+    _started[:] = [child for child in _started if child.poll() is None]
 
 
 def _small(path: Path) -> bool:

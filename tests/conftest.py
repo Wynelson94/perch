@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import random
+import socket
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,45 @@ class Clock:
 
     def tick(self, seconds: float) -> None:
         self.t += seconds
+
+
+@pytest.fixture(autouse=True)
+def ways_out(monkeypatch):
+    """Perch may only ever talk to 127.0.0.1. In every test, each attempt at anything else is
+    refused and written down, because the program could swallow the error."""
+    tried: list[str] = []
+
+    def guard(name, allowed):
+        real = getattr(socket.socket, name)
+
+        def checked(self, address, *rest):
+            if self.family != getattr(socket, "AF_UNIX", None) and not allowed(address):
+                tried.append(f"{name} {address}")
+                raise OSError("tests stay on this computer")
+            return real(self, address, *rest)
+
+        monkeypatch.setattr(socket.socket, name, checked)
+
+    for name in ("connect", "connect_ex", "bind"):
+        guard(name, lambda address: address[0] == "127.0.0.1")
+
+    def never(*args, **kwargs):
+        tried.append(f"asked the network: {args}")
+        raise OSError("tests stay on this computer")
+
+    real_lookup = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, *args, **more: (real_lookup if host == "127.0.0.1" else never)(
+            host, *args, **more
+        ),
+    )
+    for name in ("getfqdn", "gethostbyaddr", "gethostbyname", "gethostbyname_ex", "getnameinfo"):
+        monkeypatch.setattr(socket, name, never)
+    monkeypatch.setattr(socket.socket, "sendto", never)
+    yield tried
+    assert tried == []
 
 
 @pytest.fixture

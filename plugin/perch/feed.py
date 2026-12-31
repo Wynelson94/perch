@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__, rules, system
@@ -30,6 +31,7 @@ class Feed:
         self._changed = threading.Condition()
         self._rev = 0
         self._helpers: dict[int, tuple[float, float]] = {}  # window: helper's start, last call
+        self._handed: dict[int, tuple[int, float]] = {}  # window: what went with a prompt, when
         self._ended: set[int] = set()
         self._codes: dict[str, float] = {}
         self._pages = 0
@@ -90,19 +92,31 @@ class Feed:
         if not window["told"]:
             reply["rules"] = self._rules(self.store.window(pid) or window)
             self.store.set_told(pid)
+        if self._handed.pop(pid, None) or not self._listening(pid):
+            self.store.give_back(pid)  # the prompt before this one never became a turn
         lines = [] if self._listening(pid) else self.store.take(pid)
         if lines:
-            self.store.arrived(pid)
+            self._handed[pid] = self.store.on_its_way(pid), self.store.now()
             reply["lines"] = lines
         self._touch()
         return reply
 
+    def _went_on(self, pid: int, at: float | None) -> None:
+        """The turn goes on, so what went with its prompt has arrived. Esc while the hook runs
+        puts the prompt back into the box, and the posts would be lost if they counted before."""
+        batch, handed = self._handed.get(pid, (0, 0.0))
+        if batch and (at is None or at >= handed):
+            self._handed.pop(pid, None)
+            self.store.arrived(pid, batch)
+
     def asks(self, pid: int, kind: str, text: str, at: float | None = None) -> Reply:
+        self._went_on(pid, at)
         self.store.ask(pid, kind, text, at)
         self._touch()
         return {}
 
     def moved(self, pid: int, kinds: list[str], at: float | None = None) -> Reply:
+        self._went_on(pid, at)
         self.store.clear_asks(pid, kinds, at)
         self._touch()
         return {}
@@ -125,27 +139,37 @@ class Feed:
         session: str,
         cwd: str,
         started: float,
+        got: int | None = None,
         wait: float = HOLD,
         gone: Callable[[], bool] = lambda: False,
     ) -> Reply:
-        """Wait for posts. A window can briefly have two helpers, after /reload-plugins; only the
-        newer one gets them."""
-        if started < self._helpers.get(pid, (0.0, 0.0))[0]:
+        """Wait for posts. `got` is the batch the helper has printed; what it doesn't confirm is
+        offered again. A window can briefly have two helpers, after /reload-plugins; only the
+        newer one gets posts."""
+        if got is not None:
+            self.store.arrived(pid, got)
+        started = min(started, time.time())  # or a wrong clock would silence every later helper
+        newest = self._helpers.get(pid, (0.0, 0.0))[0]
+        if started < newest:
             return {"quiet": True}
+        if pid not in self._handed:
+            self.store.give_back(pid)
+        news = started > newest or not self._listening(pid)
         self._helpers[pid] = (started, time.monotonic())
-        self.store.arrived(pid)  # it only calls again after it handled the last answer
-        self._touch()
         if pid not in self._ended and self.store.window(pid) is None:
             self.store.start(pid, session, cwd, None, "listen")
+            news = True
+        if news:
+            self._touch()
         end = time.monotonic() + wait
         with self._changed:
             while not self.closing:
-                if self._helpers[pid][0] != started:
+                if self._helpers.get(pid, (0.0, 0.0))[0] != started:
                     return {"quiet": True}
                 lines = [] if gone() else self.store.take(pid)
                 if lines:
                     self._touch()
-                    return {"lines": lines}
+                    return {"lines": lines, "batch": self.store.on_its_way(pid)}
                 left = end - time.monotonic()
                 if left <= 0:
                     break
@@ -203,7 +227,7 @@ class Feed:
         if window is None:
             raise Refused("This window isn't on the feed. `perch join` puts it there.")
         if not on:  # otherwise a window could undo the owner's choice
-            raise Refused(f"Only {self._owner} can turn that off, on the page.")
+            raise Refused(f"Only {self.store.owner or 'the owner'} can turn that off, on the page.")
         self.store.set_private(window["id"], True)
         self._touch()
         return {"text": "Only this window's name and state show now."}
@@ -231,7 +255,8 @@ class Feed:
             job = f": {w['job']}" if w.get("job") else ""
             step = f" (step {w['step']} of {w['total']})" if w.get("step") and w["total"] else ""
             mine = ", this window" if me and me["id"] == w["id"] else ""
-            state = {"waiting": f"waiting on {self._owner}"}.get(w["state"], w["state"])
+            waiting = f"waiting on {self.store.owner or 'the owner'}"
+            state = {"waiting": waiting}.get(w["state"], w["state"])
             out.append(f"@{w['name']} {w['emoji']} {state}{mine}{job}{step}")
         out += ["", "Latest posts, newest first:"]
         for p in self.store.posts(query, limit=limit):
@@ -248,14 +273,15 @@ class Feed:
 
     def code(self) -> Reply:
         """A code for the page's address. It works once, for a minute."""
-        now = time.monotonic()
-        self._codes = {c: end for c, end in self._codes.items() if end > now}
-        code = secrets.token_urlsafe(24)
-        self._codes[code] = now + CODE_LIFE
+        now, code = time.time(), secrets.token_urlsafe(24)
+        with self._changed:
+            self._codes = {c: end for c, end in self._codes.items() if end > now}
+            self._codes[code] = now + CODE_LIFE
         return {"code": code}
 
     def enter(self, code: str) -> bool:
-        return time.monotonic() < self._codes.pop(code, 0.0)
+        with self._changed:
+            return time.time() < self._codes.pop(code, 0.0)
 
     @contextmanager
     def page(self) -> Iterator[None]:
@@ -309,11 +335,12 @@ class Feed:
             if not system.alive(pid):
                 self.end(pid)
         for file in (home() / "run").glob("*.*"):
-            pid = int(file.stem) if file.stem.isdigit() else 0
-            if not system.alive(pid):
+            number = file.name.split(".")[0]
+            if not (number.isdigit() and system.alive(int(number))) or _left_over(file):
                 file.unlink(missing_ok=True)
-        for pid in [p for p in self._helpers if not system.alive(p)]:
+        for pid in [p for p in {*self._helpers, *self._handed} if not system.alive(p)]:
             self._helpers.pop(pid, None)
+            self._handed.pop(pid, None)
             self._ended.discard(pid)
         if self._pages or self.store.open_pids():
             self._last_life = time.monotonic()
@@ -336,3 +363,11 @@ class Feed:
         if minutes < 60:
             return f"{minutes} min ago"
         return f"{minutes // 60} h ago" if minutes < 1440 else f"{minutes // 1440} days ago"
+
+
+def _left_over(file: Path) -> bool:
+    """A half-written file that nobody is going to finish."""
+    try:
+        return file.suffix == ".new" and time.time() - file.stat().st_mtime > 60
+    except FileNotFoundError:
+        return False

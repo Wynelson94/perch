@@ -63,6 +63,24 @@ def test_other_restarts_stay_private(store, source):
     assert store.start(1, "talk-b", "/work/client", None, source)["private"]
 
 
+def test_a_fork_of_a_private_window_starts_private(store):
+    """Claude Code doesn't say which window was forked, so the folder has to do."""
+    window = store.start(1, "talk-a", "/work/client", "docs", "startup")
+    store.set_private(window["id"], True)
+    assert store.start(9, "talk-b", "/work/client", None, "fork")["private"]
+    assert not store.start(8, "talk-c", "/work/other", None, "fork")["private"]
+    assert not store.start(7, "talk-d", "/work/client", None, "startup")["private"]
+
+
+def test_a_window_at_work_stays_at_work_when_a_delivery_failed(store):
+    add(store, 1, "docs")
+    store.set_state(1, "working")
+    store.post(None, "@docs one")
+    assert store.take(1)
+    store.give_back(1)
+    assert store.snapshot()["windows"][0]["state"] == "working"
+
+
 def test_privacy_the_owner_switched_off_stays_off(store):
     """The same talk can be open twice, so it can have two cards."""
     first = add(store, 1, "docs", session="talk-a")
@@ -175,6 +193,7 @@ def test_a_post_on_its_way_when_the_server_stopped_is_offered_again(tmp_path, cl
     first.post(None, "@docs one")
     assert first.take(1)
     second = Store(tmp_path / "feed.db", now=clock)
+    second.give_back(1)
     assert len(second.take(1)) == 1
     second.arrived(1)
     third = Store(tmp_path / "feed.db", now=clock)
@@ -216,6 +235,39 @@ def test_a_report_from_before_a_wake_up_or_a_return_is_too_late(store, clock):
     add(store, 9, source="resume", session="talk-a")
     store.set_state(9, "working", at=before)
     assert store.window(9)["state"] == "idle"
+
+
+def test_one_failed_save_does_not_spoil_the_next(store):
+    class Stubborn:
+        def __init__(self, db):
+            self.db, self.failed = db, False
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT" and not self.failed:
+                self.failed = True
+                raise sqlite3.OperationalError("disk I/O error")
+            return self.db.execute(sql, *args)
+
+    add(store, 1, "docs")
+    store._db = Stubborn(store._db)
+    with pytest.raises(sqlite3.OperationalError):
+        store.post(1, "lost")
+    store.post(1, "kept")
+    assert not store._db.in_transaction
+    assert [p["text"] for p in store.posts()] == ["kept"]
+
+
+def test_windows_from_before_the_computer_started_are_closed(store, clock):
+    add(store, 1, "old")
+    clock.tick(100)
+    started = clock()
+    clock.tick(100)
+    add(store, 2, "new")
+    store.close_older(started)
+    assert [w["name"] for w in store.snapshot()["windows"]] == ["new"]
 
 
 def test_a_feed_from_a_newer_perch_is_left_alone(tmp_path):

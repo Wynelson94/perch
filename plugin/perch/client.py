@@ -6,13 +6,17 @@ import contextlib
 import http.client
 import json
 import secrets
+import socket
+import threading
 import time
+from collections.abc import Iterator
 from hmac import compare_digest
 from typing import Any
 
 from . import __version__, home, system
 
 ADDRESS = "127.0.0.1"  # never a setting
+LONGEST = 1_000_000  # no answer from Perch is longer
 
 
 class Down(Exception):
@@ -24,22 +28,16 @@ class Refused(Exception):
 
 
 def hello() -> dict[str, Any]:
-    link, said = _meet()
-    link.close()
-    return said
+    with _met(1.0) as (_, said):
+        return said
 
 
 def call(path: str, body: dict[str, Any] | None = None, timeout: float = 1.0) -> dict[str, Any]:
-    link, _ = _meet()
-    try:
-        link.sock.settimeout(timeout)
+    """`timeout` is for all of it together, from the first word to the last."""
+    with _met(timeout) as (link, _):
         headers = {"Authorization": f"Bearer {home.key()}", "Content-Type": "application/json"}
         link.request("POST", path, json.dumps(body or {}).encode(), headers)
         status, reply = _read(link)
-    except (OSError, http.client.HTTPException, ValueError) as e:
-        raise Down(type(e).__name__) from None
-    finally:
-        link.close()
     if status in (400, 409):
         raise Refused(reply.get("error", ""))
     if status != 200:
@@ -47,26 +45,44 @@ def call(path: str, body: dict[str, Any] | None = None, timeout: float = 1.0) ->
     return reply
 
 
-def _meet() -> tuple[http.client.HTTPConnection, dict[str, Any]]:
+@contextlib.contextmanager
+def _met(limit: float) -> Iterator[tuple[http.client.HTTPConnection, dict[str, Any]]]:
     """Connect, and have the other side prove it is Perch before it is ever sent the key. The
     same connection is then used for the request, so nothing can step in between."""
+    link, end = http.client.HTTPConnection(ADDRESS, timeout=min(limit, 1.0)), None
     try:
-        port = int((home.home() / "port").read_text(encoding="utf-8"))
-        link = http.client.HTTPConnection(ADDRESS, port, timeout=1.0)
+        link.port = int((home.home() / "port").read_text(encoding="utf-8"))
+        link.connect()
+        link.auto_open = 0  # or it would quietly make a new connection that nobody has proven
+        link.sock.settimeout(limit)
+        # that alone would start anew with every byte
+        end = threading.Timer(limit, _hang_up, [link.sock])
+        end.daemon = True
+        end.start()
         nonce = secrets.token_hex(16)
         link.request("GET", f"/api/hello?n={nonce}")
+        mine = link.sock.getsockname()[1]
         status, said = _read(link)
-        if status == 200 and compare_digest(str(said.get("proof")), home.proof(nonce)):
-            return link, said
-        link.close()
+        proof = home.proof(home.key(), nonce, mine, link.port)
+        if status != 200 or not compare_digest(str(said.get("proof")).encode(), proof.encode()):
+            raise Down("something else is using Perch's port")
+        yield link, said
     except (OSError, http.client.HTTPException, ValueError) as e:
         raise Down(type(e).__name__) from None
-    raise Down("something else is using Perch's port")
+    finally:
+        if end:
+            end.cancel()
+        link.close()
+
+
+def _hang_up(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
 
 
 def _read(link: http.client.HTTPConnection) -> tuple[int, dict[str, Any]]:
     answer = link.getresponse()
-    reply = json.loads(answer.read())
+    reply = json.loads(answer.read(LONGEST))
     if not isinstance(reply, dict):
         raise ValueError("not an object")
     return answer.status, reply
@@ -81,15 +97,16 @@ def ensure(timeout: float = 5.0) -> None:
             call("/api/quit")
     except Down:
         pass
-    end, next_try = time.monotonic() + timeout, 0.0
+    end, next_try, pause = time.monotonic() + timeout, 0.0, 0.05
     while time.monotonic() < end:
         if time.monotonic() >= next_try:  # an old server may need a moment to let go
             system.start_server()
             next_try = time.monotonic() + 1.0
+        time.sleep(pause)
+        pause = min(pause * 1.5, 0.5)
         with contextlib.suppress(Down):
             if _version(hello()["perch"]) >= _version(__version__):
                 return
-        time.sleep(0.05)
     raise Down(f"the server didn't start; see {home.home() / 'server.log'}")
 
 

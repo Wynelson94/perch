@@ -292,6 +292,7 @@ def test_nothing_is_delivered_twice_after_a_restart(tmp_path, clock):
     first.post(None, "@docs one")
     assert len(first.take(1)) == 1
     first.arrived(1)
+    first.set_state(1, "working")  # its prompt hook
     first.post(None, "@docs two")
     second = Store(tmp_path / "feed.db", now=clock)
     assert second.take(1) == ["The owner, on the Perch page: @docs two"]
@@ -305,6 +306,7 @@ def test_a_delivery_that_never_arrived_is_given_again(store):
     store.give_back(1)
     store.set_state(1, "idle")
     assert store.take(1) == got
+    store.set_state(1, "working")
     store.post(2, "@docs two")
     assert store.take(1) == ["@tests, another Claude window: @docs two"]
 

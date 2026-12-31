@@ -6,7 +6,10 @@ import http.client
 import inspect
 import json
 import os
+import shutil
+import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -99,6 +102,7 @@ def test_it_listens_on_this_computer_only(running):
     [
         {"Host": "evil.example"},
         {"Host": "127.0.0.1"},
+        {"Host": "localhost"},
         {"Origin": "http://evil.example"},
         {"Origin": "null"},
         {"Sec_Fetch_Site": "cross-site"},
@@ -116,9 +120,9 @@ def test_requests_from_other_websites_are_refused(running, headers):
 
 def test_the_same_requests_work_from_the_page_itself(running):
     port = running.port
-    for host in (f"127.0.0.1:{port}", f"localhost:{port}"):
-        good = {"Host": host, "Origin": f"http://{host}", "Sec_Fetch_Site": "same-origin"}
-        assert as_page(port, "GET", "/api/page/state", **good)[0] == 200
+    host = f"127.0.0.1:{port}"
+    good = {"Host": host, "Origin": f"http://{host}", "Sec_Fetch_Site": "same-origin"}
+    assert as_page(port, "GET", "/api/page/state", **good)[0] == 200
 
 
 def test_each_key_opens_only_its_own_door(running):
@@ -152,9 +156,16 @@ def test_each_key_opens_only_its_own_door(running):
 
 
 def test_the_server_proves_it_knows_the_key(running):
-    status, _, text = ask(running.port, "GET", "/api/hello?n=abc")
-    got = json.loads(text)
-    assert status == 200 and got["proof"] == home.proof("abc") and home.key() not in str(got)
+    """The proof is for one connection, so nobody can hand on a proof made for their own."""
+    link = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+    link.connect()
+    mine = link.sock.getsockname()[1]
+    link.request("GET", "/api/hello?n=abc")
+    got = json.loads(link.getresponse().read())
+    link.close()
+    assert got["proof"] == home.proof(
+        home.key(), "abc", mine, running.port
+    ) and home.key() not in str(got)
 
 
 def test_an_answer_shows_the_page_that_it_comes_from_the_same_perch(running):
@@ -269,11 +280,144 @@ def test_only_the_page_files_are_served(running, path):
         {"pid": True, "text": "x"},
         {"pid": ME, "text": 5},
         {"pid": ME},
+        {"pid": 2**40, "text": "x"},
+        {"pid": -(2**70), "text": "x"},
     ],
 )
 def test_broken_requests_are_refused_without_a_crash(running, body):
     status, reply = as_window(running.port, "/api/window/post", body)
     assert status == 400 and reply["error"]
+
+
+@pytest.mark.parametrize("at", [b"NaN", b"Infinity", b"-Infinity", b"1" + b"0" * 400])
+def test_a_time_that_is_no_time_is_refused(running, at):
+    assert as_window(running.port, "/api/window/rest", b'{"pid": 1, "at": %s}' % at)[0] == 400
+
+
+def test_a_search_for_a_whole_book_is_no_fault(running):
+    as_page(running.port, "POST", "/api/page/post", {"text": "hello"})
+    assert as_page(running.port, "GET", "/api/page/posts?q=" + "x" * 54_000)[0] == 200
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        "Transfer-Encoding: chunked",
+        "Content-Length: +2",
+        "Content-Length: 1_0",
+        "Content-Length: two",
+        "Content-Length: -5",
+        "Content-Length: 99999999",
+        "Content-Length: " + "9" * 5_000,
+    ],
+    ids=lambda text: text[:22],
+)
+def test_after_a_body_it_cannot_measure_the_connection_ends(running, headers):
+    """Otherwise the rest of the body would be read as the next request."""
+    hidden = f"GET /api/hello?n=hidden HTTP/1.1\r\nHost: 127.0.0.1:{running.port}\r\n\r\n"
+    with socket.create_connection(("127.0.0.1", running.port), timeout=5) as link:
+        link.sendall(
+            f"POST /api/page/enter HTTP/1.1\r\nHost: 127.0.0.1:{running.port}\r\n"
+            f"{headers}\r\n\r\n{hidden}".encode()
+        )
+        answer = b""
+        with contextlib.suppress(ConnectionError):
+            while data := link.recv(65536):
+                answer += data
+    assert answer.count(b"HTTP/1.1") == 1 and b"proof" not in answer
+
+
+def test_a_connection_can_be_used_again_after_waiting_for_posts(running):
+    as_window(running.port, "/api/window/start", START)
+    as_page(running.port, "POST", "/api/page/post", {"text": "@docs hello"})
+    link = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+    who = {"pid": ME, "session": "talk", "cwd": "/work", "started": 1.0}
+    headers = {"Authorization": f"Bearer {home.key()}"}
+    link.request("POST", "/api/window/listen", json.dumps(who), headers)
+    assert json.loads(link.getresponse().read())["lines"]
+    same = link.sock
+    time.sleep(0.1)
+    link.request("POST", "/api/status", "{}", headers)
+    assert link.getresponse().status == 200 and link.sock is same
+    link.close()
+
+
+def test_a_silent_connection_is_not_kept_for_long(running, monkeypatch):
+    assert server.Handler.timeout <= 10
+    monkeypatch.setattr(server.Handler, "timeout", 0.3)
+    port, key, path = running.port, page_key(running.port), "/api/page/state"
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as silent:
+        begin = time.monotonic()
+        assert silent.recv(1) == b"" and time.monotonic() - begin < 2
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    for _ in range(2):  # one that has shown a key may rest in between
+        link.request("GET", path, None, {"X-Perch": by_page(key, path)})
+        assert link.getresponse().read()
+        same = link.sock
+        time.sleep(0.6)
+    assert same is link.sock
+    link.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="files have no numbers there")
+def test_a_waiting_helper_is_noticed_when_many_files_are_open():
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 2_000), hard))
+    ours, theirs = socket.socketpair()
+    os.dup2(theirs.fileno(), 1_500)
+    handler = object.__new__(server.Handler)
+    handler.connection = socket.socket(fileno=1_500)
+    try:
+        assert not handler._gone()
+        ours.sendall(b"x")
+        assert not handler._gone()
+        ours.close()
+        handler.connection.recv(1)
+        theirs.close()
+        assert handler._gone()
+    finally:
+        handler.connection.close()
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_requests_of_the_first_version_are_always_understood(running):
+    """A window keeps the Perch it started with, and after an update it meets a newer server. So
+    a field that is added later may be missing, and nothing below may ever change."""
+    who = {"pid": ME, "session": "talk", "cwd": "/work"}
+    first = [
+        ("start", {**who, "title": "docs", "source": "startup"}),
+        ("turn", {**who, "title": "docs", "at": 1.0}),
+        ("asks", {"pid": ME, "kind": "box", "text": "Which?", "at": 2.0}),
+        ("moved", {"pid": ME, "kinds": ["box", "plan", "permission"], "at": 3.0}),
+        ("rest", {"pid": ME, "at": 4.0}),
+        ("listen", {**who, "started": 1.0}),
+        ("listen", {**who, "started": 1.0, "got": 1}),
+        ("post", {"pid": ME, "text": "done"}),
+        ("card", {"pid": ME, "job": "a", "step": 1, "total": 2, "done": "b", "next": "c"}),
+        ("card", {"pid": ME}),
+        ("ask", {"pid": ME, "text": "Which?"}),
+        ("ask", {"pid": ME, "done": True}),
+        ("read", {"pid": ME, "query": "done", "limit": 5}),
+        ("read", {}),
+        ("react", {"pid": ME, "post": 1, "emoji": "👍"}),
+        ("name", {"pid": ME, "name": "guide", "emoji": "🦊"}),
+        ("private", {"pid": ME, "on": True}),
+        ("private", {"pid": ME, "on": False}),
+        ("leave", {"pid": ME}),
+        ("join", who),
+        ("end", {"pid": ME}),
+    ]
+    assert {name for name, _ in first} == set(server.WINDOW)
+    for name, fields in first:
+        if name == "listen":  # it would wait for a post otherwise
+            as_window(running.port, "/api/window/turn", who)
+            as_window(running.port, "/api/window/rest", {"pid": ME})
+            as_page(running.port, "POST", "/api/page/post", {"text": "@docs hello"})
+        status, reply = as_window(running.port, f"/api/window/{name}", fields)
+        only_on_the_page = fields.get("on") is False
+        assert status == (409 if only_on_the_page else 200), (name, fields, reply)
 
 
 @pytest.mark.parametrize("table", ["WINDOW", "PAGE"])
@@ -342,7 +486,8 @@ def test_a_post_from_the_page_reaches_a_waiting_helper_at_once(running):
     assert as_page(port, "POST", "/api/page/post", {"text": "@docs hello"})[0] == 200
     helper.join(5)
     assert time.monotonic() - begin < 0.5
-    assert got == [(200, {"lines": ["The owner, on the Perch page: @docs hello"]})]
+    ((status, reply),) = got
+    assert status == 200 and reply["lines"] == ["The owner, on the Perch page: @docs hello"]
 
 
 def test_a_helper_that_died_while_waiting_loses_nothing(running):
@@ -446,6 +591,82 @@ def test_it_ends_by_itself_when_nobody_is_left(dead_pid):
     assert not (home.home() / "port").exists()
 
 
+def test_a_fault_while_tidying_up_is_not_the_end_of_it(dead_pid, monkeypatch, capsys):
+    perch, thread = launch(sweep_every=0.05, idle_exit=0.3)
+    real, faults = perch.feed.sweep, []
+
+    def fails_twice():
+        if len(faults) < 2:
+            faults.append(True)
+            raise OSError("private words")
+        real()
+
+    monkeypatch.setattr(perch.feed, "sweep", fails_twice)
+    thread.join(5)
+    assert len(faults) == 2 and not thread.is_alive()  # it still ended by itself
+    logged = capsys.readouterr().err
+    assert logged.count("OSError") == 2 and "private" not in logged
+
+
+def test_a_window_from_before_a_crash_of_the_computer_is_closed(monkeypatch):
+    """Its number can belong to another program by now, so checking the number isn't enough."""
+    with launched() as perch:
+        as_window(perch.port, "/api/window/start", START)  # a number that is in use
+    monkeypatch.setattr(server.system, "started_at", lambda: time.time() + 5)
+    with launched() as perch:
+        assert perch.feed.state()["windows"] == []
+
+
+def test_it_gives_up_when_its_key_is_gone():
+    perch, thread = launch(sweep_every=0.05)
+    (home.home() / "key").unlink()
+    thread.join(5)
+    assert not thread.is_alive() and not (home.home() / "port").exists()
+    assert not (home.home() / "key").exists()
+
+
+def test_a_deleted_folder_belongs_to_the_next_server(tmp_path):
+    first, thread = launch(sweep_every=0.2)
+    folder = home.home()
+    shutil.rmtree(folder)
+    with launched() as second:
+        thread.join(5)
+        assert not thread.is_alive()
+        assert (folder / "port").read_text() == str(second.port)
+        assert client.call("/api/status")["port"] == second.port
+
+
+def test_a_lost_port_file_is_written_again():
+    with launched(sweep_every=0.05) as perch:
+        (home.home() / "port").unlink()
+        time.sleep(0.3)
+        assert client.call("/api/status")["port"] == perch.port
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such signal")
+def test_a_stop_signal_leaves_nothing_behind():
+    client.ensure()
+    pid = client.call("/api/status")["pid"]
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(100):
+        if not server.system.alive(pid):
+            break
+        client.system.forget_ended()
+        time.sleep(0.05)
+    assert not server.system.alive(pid) and not (home.home() / "port").exists()
+
+
+def test_a_feed_from_a_newer_perch_is_reported_in_words(capsys):
+    folder = home.home()
+    Store(folder / "feed.db").close()
+    db = sqlite3.connect(folder / "feed.db")
+    db.execute("PRAGMA user_version = 99")
+    db.close()
+    assert server.serve() == 1
+    logged = capsys.readouterr().err
+    assert "newer Perch" in logged and "Traceback" not in logged
+
+
 def test_a_crashed_window_is_closed(dead_pid):
     perch, thread = launch(sweep_every=0.05)
     as_window(perch.port, "/api/window/start", {**START, "pid": dead_pid})
@@ -482,6 +703,90 @@ def test_the_client_never_shows_the_key_to_a_stranger():
     assert seen and not any(home.key().encode() in data for data in seen)
 
 
+def test_a_stranger_cannot_pass_the_question_on():
+    """It holds the port that a stale port file names, asks the real server for the proof, and
+    would then be sent the key. Here even the real server's port is the one the client dialed."""
+    base, seen = int(os.environ["PERCH_PORT"]), []
+    listening = socket.create_server(("127.0.0.1", base))
+    home.write_private(home.home() / "port", str(base))
+    failed = []
+
+    def use():
+        with pytest.raises(client.Down):
+            client.call("/api/status")
+        failed.append(True)
+
+    user = threading.Thread(target=use)
+    user.start()
+    link, _ = listening.accept()
+    listening.close()
+    with link, launched() as perch:
+        assert perch.port == base
+        question = link.recv(65536)
+        with socket.create_connection(("127.0.0.1", base)) as real:
+            real.sendall(question)
+            answer = b""
+            while not answer.endswith(b"}"):
+                answer += real.recv(65536)
+        assert b"proof" in answer
+        link.sendall(answer)
+        with contextlib.suppress(ConnectionError):
+            seen.append(link.recv(65536))
+        user.join(5)
+    assert failed and not any(home.key().encode() in data for data in seen)
+
+
+def test_the_key_is_only_sent_on_the_connection_that_was_proven():
+    """The library would quietly make a new one when the other side has ended the first."""
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+        listening.settimeout(5)
+        port = listening.getsockname()[1]
+        home.write_private(home.home() / "port", str(port))
+
+        def answer():
+            link, (_, theirs) = listening.accept()
+            with link:
+                nonce = link.recv(65536).split(b"n=")[1].split()[0].decode()
+                proof = home.proof(home.key(), nonce, theirs, port)
+                body = json.dumps({"perch": "9", "proof": proof}).encode()
+                head = f"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len(body)}"
+                link.sendall(head.encode() + b"\r\n\r\n" + body)
+
+        first = threading.Thread(target=answer)
+        first.start()
+        with pytest.raises(client.Down):
+            client.call("/api/status")
+        first.join(5)
+        listening.settimeout(0.2)
+        with pytest.raises(TimeoutError if sys.version_info >= (3, 10) else socket.timeout):
+            listening.accept()
+
+
+@pytest.mark.parametrize("manner", ["one byte at a time", "never ends"])
+def test_a_call_has_one_time_limit_for_everything(manner):
+    with socket.create_server(("127.0.0.1", 0)) as stranger:
+
+        def answer():
+            with contextlib.suppress(OSError):
+                link, _ = stranger.accept()
+                with link:
+                    link.recv(65536)
+                    if manner == "never ends":
+                        link.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+                        while True:
+                            link.sendall(b"x" * 65536)
+                    for _ in range(100):
+                        link.sendall(b"H")
+                        time.sleep(0.05)
+
+        threading.Thread(target=answer, daemon=True).start()
+        home.write_private(home.home() / "port", str(stranger.getsockname()[1]))
+        begin = time.monotonic()
+        with pytest.raises(client.Down):
+            client.call("/api/status", timeout=0.4)
+        assert time.monotonic() - begin < 1.5
+
+
 def test_the_client_is_quick_when_there_is_no_server():
     begin = time.monotonic()
     with pytest.raises(client.Down):
@@ -516,6 +821,38 @@ def test_ensure_starts_a_server_that_outlives_the_caller():
             return
         time.sleep(0.05)
     raise AssertionError("it did not stop")
+
+
+def test_a_server_that_cannot_start_leaves_no_trail(monkeypatch):
+    """A helper tries for as long as its window is open."""
+    (home.home() / "feed.db").write_text("not a database")
+    tries, real = [], client.hello
+
+    def counted():
+        tries.append(True)
+        return real()
+
+    monkeypatch.setattr(client, "hello", counted)
+    for _ in range(2):
+        with pytest.raises(client.Down, match="server.log"):
+            client.ensure(timeout=1.2)
+    assert len(tries) < 20
+    end = time.monotonic() + 10
+    while client.system._started and time.monotonic() < end:
+        time.sleep(0.05)
+        client.system.forget_ended()
+    assert client.system._started == []
+
+
+def test_code_from_the_folder_it_was_started_in_stays_out(tmp_path, monkeypatch):
+    """A project can have files called secrets.py or json.py, and PYTHONPATH set."""
+    for name in ("secrets.py", "json.py", "sitecustomize.py"):
+        (tmp_path / name).write_text(f"open({str(tmp_path / 'loaded')!r}, 'w').close()\n1 / 0\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    client.ensure()
+    client.call("/api/quit")
+    assert not (tmp_path / "loaded").exists()
 
 
 @pytest.mark.parametrize(("theirs", "replaced"), [("0.0.1", True), ("99.0.0", False)])
