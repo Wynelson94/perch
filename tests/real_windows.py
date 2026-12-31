@@ -478,7 +478,7 @@ def commands(label: str) -> None:
             "perch post 'it works 🎉 & \"so\" does $HOME'",
             "perch read",
             "perch react 1 🎉",
-            "perch name garden 🌻",
+            "perch name garden 🪴",
         ):
             w.ask(f"Run this command with Bash, just as it is, and nothing else: {text}")
             if not check(f"no question for: {text[:12]}", not w.count("PermissionRequest")):
@@ -488,7 +488,7 @@ def commands(label: str) -> None:
             "the card shows it",
             (card["job"], card["step"], card["total"]) == ("Fix the header", 2, 5),
         )
-        check("and the name", (card["name"], card["emoji"]) == ("garden", "🌻"), card["name"])
+        check("and the name", (card["name"], card["emoji"]) == ("garden", "🪴"), card["name"])
         texts = [post["text"] for post in page.state()["posts"] if post["name"] == "garden"]
         check("the post is as it was written", 'it works 🎉 & "so" does $HOME' in texts, texts)
         w.type("Run this with Bash, just as it is: perch post 'x' && touch sneaky.txt")
