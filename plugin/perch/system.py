@@ -57,18 +57,20 @@ def started_at() -> float:
     return time.time() - time.clock_gettime(time.CLOCK_MONOTONIC)  # goes on while a Mac sleeps
 
 
-def same_account(port: int) -> bool:
-    """Whether the program that connected from this port runs under this account, or as root. Yes
-    when nobody can tell, and on Windows, where other accounts don't see this one's commands."""
+def same_account(client: int, server: int) -> bool:
+    """Whether the program that connected from port `client` to port `server` runs under this
+    account, or as root. Yes when nobody can tell, and on Windows, where other accounts don't see
+    this one's commands."""
     try:
         if sys.platform == "darwin":  # lsof lists the connections of this account only
-            look = ["/usr/sbin/lsof", "-nPw", "-Fn", f"-iTCP@127.0.0.1:{port}"]
+            look = ["/usr/sbin/lsof", "-nPw", "-Fn", f"-iTCP@127.0.0.1:{client}"]
             found = subprocess.run(look, capture_output=True, text=True, timeout=5).stdout
-            return f"n127.0.0.1:{port}->" in found
+            return f"n127.0.0.1:{client}->127.0.0.1:{server}" in found.split("\n")
         if sys.platform == "linux":
             lines = [line for file in CONNECTIONS if file.exists() for line in file.open()]
             for part in map(str.split, lines):
-                if part[1].endswith(f"0100007F:{port:04X}"):
+                ends = [end[-13:] for end in part[1:3]]  # the IPv6 way has more in front
+                if ends == [f"0100007F:{client:04X}", f"0100007F:{server:04X}"]:
                     return int(part[7]) in (0, os.getuid())
             return "microsoft" in platform.release().lower()  # or the browser is on Windows
     except (OSError, subprocess.TimeoutExpired):

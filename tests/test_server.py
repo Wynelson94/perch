@@ -206,8 +206,8 @@ def test_a_pages_key_lives_only_as_long_as_this_perch():
         kept = [f.read_bytes() for f in home.home().rglob("*") if f.is_file()]
         assert kept and not [data for data in kept if key.encode() in data]
     with launched() as perch:
-        assert perch.port == port and page_key(port) != key
-        assert ask(port, "GET", path, X_Perch=by_page(key, path))[0] == 403
+        assert page_key(perch.port) != key
+        assert ask(perch.port, "GET", path, X_Perch=by_page(key, path))[0] == 403
 
 
 def test_a_code_works_once(running):
@@ -224,20 +224,21 @@ def test_a_code_is_no_use_to_another_account(running, monkeypatch):
     """The command that opens the page can be seen by everyone on the computer, code included."""
     port, asked = running.port, []
     code = as_window(port, "/api/code", {})[1]["code"]
-    theirs = lambda client_port: asked.append(client_port)  # noqa: E731
+    theirs = lambda *ends: asked.append(ends)  # noqa: E731
     with monkeypatch.context() as patch:
         patch.setattr(server.system, "same_account", theirs)
         assert ask(port, "POST", "/api/page/enter", {"code": code})[0] == 403
-    assert asked and asked[0] != port
+    assert asked and asked[0][0] != port and asked[0][1] == port
     assert ask(port, "POST", "/api/page/enter", {"code": code})[0] == 200  # still the owner's
 
 
 def test_what_another_program_left_in_the_browser_is_removed(running):
     """A service worker answers in place of the server, for good. A browser that has one for this
     address asks for it again at every visit, and then gets one that removes itself."""
-    status, headers, text = ask(running.port, "GET", "/sw.js", Service_Worker="script")
-    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
-    assert b"unregister" in text
+    for path in ("/sw.js", "/app.js", "/", "/api/hello?n=1", "/api/page/state"):
+        status, headers, text = ask(running.port, "GET", path, Service_Worker="script")
+        assert status == 200 and headers["Content-Type"].startswith("text/javascript"), path
+        assert b"unregister" in text, path
     assert ask(running.port, "GET", "/sw.js")[0] == 404
 
 
@@ -395,6 +396,7 @@ def test_requests_of_the_first_version_are_always_understood(running):
         ("listen", {**who, "started": 1.0}),
         ("listen", {**who, "started": 1.0, "got": 1}),
         ("post", {"pid": ME, "text": "done"}),
+        ("post", {"pid": ME, "text": "done", "once": "a"}),
         ("card", {"pid": ME, "job": "a", "step": 1, "total": 2, "done": "b", "next": "c"}),
         ("card", {"pid": ME}),
         ("ask", {"pid": ME, "text": "Which?"}),
@@ -544,6 +546,18 @@ def test_the_page_hears_about_changes(running):
     link.close()
 
 
+def test_the_line_ends_without_a_word():
+    """Anything else would make each open page send one more request, at the very moment another
+    program can have the port."""
+    with launched() as perch:
+        link = http.client.HTTPConnection("127.0.0.1", perch.port, timeout=5)
+        key, path = page_key(perch.port), "/api/page/live"
+        link.request("GET", path, headers={"X-Perch": by_page(key, path)})
+        reply = link.getresponse()
+        assert reply.readline().startswith(b"data: ") and reply.readline() == b"\n"
+    assert reply.read() == b""
+
+
 def test_a_whole_visit(running):
     port = running.port
     rules = as_window(port, "/api/window/start", START)[1]["rules"]
@@ -568,16 +582,33 @@ def test_a_second_server_for_the_same_folder_gives_way(running):
     assert client.call("/api/status")["version"]
 
 
-def test_it_takes_the_next_port_when_one_is_in_use(monkeypatch):
-    base = int(os.environ["PERCH_PORT"])
-    with socket.create_server(("127.0.0.1", base)):
-        perch, thread = launch()
-        try:
-            assert perch.port == base + 1
-            assert client.call("/api/status")["windows"] == 0
-        finally:
-            perch.stop()
-            thread.join(5)
+def test_every_start_takes_another_port():
+    """What a stranger on an old port left in the browser stays behind with that port: a service
+    worker, cached files, an open connection."""
+    ports = set()
+    for _ in range(3):
+        with launched() as perch:
+            assert client.call("/api/status")["port"] == perch.port
+            ports.add(perch.port)
+    assert len(ports) > 1 and all(49152 <= port < 65536 for port in ports)
+
+
+def test_it_never_slips_in_front_of_another_program(running):
+    """On a Mac this option takes over a port that another program has for every address."""
+    for name in ("SO_REUSEADDR", "SO_REUSEPORT"):
+        if hasattr(socket, name):
+            assert not running.socket.getsockopt(socket.SOL_SOCKET, getattr(socket, name)), name
+
+
+def test_a_port_in_use_is_left_alone(monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as taken, socket.socket() as spare:
+        spare.bind(("127.0.0.1", 0))
+        free = spare.getsockname()[1]
+        spare.close()
+        tries = [taken.getsockname()[1]] * 3 + [free]
+        monkeypatch.setattr(server, "_any_port", lambda: tries.pop(0))
+        with launched() as perch:
+            assert perch.port == free and client.call("/api/status")["windows"] == 0
 
 
 def test_it_ends_by_itself_when_nobody_is_left(dead_pid):
@@ -703,13 +734,14 @@ def test_the_client_never_shows_the_key_to_a_stranger():
     assert seen and not any(home.key().encode() in data for data in seen)
 
 
-def test_a_stranger_cannot_pass_the_question_on():
+def test_a_stranger_cannot_pass_the_question_on(monkeypatch):
     """It holds the port that a stale port file names, asks the real server for the proof, and
     would then be sent the key. Here even the real server's port is the one the client dialed."""
-    base, seen = int(os.environ["PERCH_PORT"]), []
-    listening = socket.create_server(("127.0.0.1", base))
+    listening, seen, failed = socket.create_server(("127.0.0.1", 0)), [], []
+    base = listening.getsockname()[1]
     home.write_private(home.home() / "port", str(base))
-    failed = []
+    monkeypatch.setattr(server, "_any_port", lambda: base)
+    monkeypatch.setattr(server.Perch, "allow_reuse_address", True)  # the best case for a stranger
 
     def use():
         with pytest.raises(client.Down):
@@ -791,7 +823,8 @@ def test_the_client_is_quick_when_there_is_no_server():
     begin = time.monotonic()
     with pytest.raises(client.Down):
         client.call("/api/status")
-    home.write_private(home.home() / "port", os.environ["PERCH_PORT"])
+    with socket.create_server(("127.0.0.1", 0)) as ended:
+        home.write_private(home.home() / "port", str(ended.getsockname()[1]))
     with pytest.raises(client.Down):
         client.call("/api/status")
     assert time.monotonic() - begin < 0.3

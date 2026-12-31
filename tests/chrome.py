@@ -44,10 +44,13 @@ def find() -> str | None:
 
 
 class Chrome:
-    def __init__(self) -> None:
+    def __init__(self, settings: dict[str, Any] | None = None) -> None:
         program = find()
         assert program, "no Chrome here"
         self._folder = tempfile.mkdtemp(prefix="perch-chrome-")
+        if settings:
+            (Path(self._folder) / "Default").mkdir()
+            (Path(self._folder) / "Default" / "Preferences").write_text(json.dumps(settings))
         theirs_in, self._out = os.pipe()
         self._in, theirs_out = os.pipe()
         command = [sys.executable, "-c", WIRE, str(theirs_in), str(theirs_out), program, *FLAGS]

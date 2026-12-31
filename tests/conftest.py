@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import random
 import socket
 import subprocess
 import sys
@@ -73,7 +72,6 @@ def perch_home(tmp_path, monkeypatch):
     """No test ever touches the real data folder."""
     home = tmp_path / "perch-home"
     monkeypatch.setenv("PERCH_HOME", str(home))
-    monkeypatch.setenv("PERCH_PORT", str(random.randrange(20000, 60000, 10)))
     monkeypatch.delenv("CLAUDE_PID", raising=False)
     return home
 

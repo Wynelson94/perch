@@ -27,7 +27,7 @@ HOW = "! perch open"
 
 
 class Running:
-    """A server that can be stopped, and started again with the same folder and port."""
+    """A server that can be stopped, and started again with the same folder."""
 
     def __init__(self) -> None:
         self.start()
@@ -73,6 +73,37 @@ class Running:
         self.store.now = real
 
 
+@contextlib.contextmanager
+def stranger(port: int):
+    """Another program that has the port for a while. The browser is told to keep all it says."""
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            worker = self.path.endswith(".js")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript" if worker else "text/html")
+            self.send_header("Cache-Control", "max-age=31536000, immutable")
+            self.end_headers()
+            self.wfile.write(WORKER if worker else b"<p>not Perch</p>")
+
+        def log_message(self, *args):
+            pass
+
+    class Quiet(http.server.ThreadingHTTPServer):
+        server_bind = socketserver.TCPServer.server_bind  # the usual one asks for a network name
+
+    with Quiet(("127.0.0.1", port), Other) as other:
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        yield
+        other.shutdown()
+
+
+WORKER = b"""addEventListener('install', () => skipWaiting());
+addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+addEventListener('fetch', (e) => e.respondWith(new Response('<p>not Perch</p>',
+  { headers: { 'Content-Type': 'text/html' } })));"""
+
+
 @pytest.fixture(scope="session")
 def browser():
     it = chrome.Chrome()
@@ -94,8 +125,8 @@ def visit(browser, run):
     test that lets requests fail sets `refusals`, because the browser logs each of those."""
     pages, me = [], browser.person()
 
-    def opened(url=None, width=1360, height=900, before="", ready="#windows > *"):
-        page = chrome.Page(browser, me)
+    def opened(url=None, width=1360, height=900, before="", ready="#windows > *", other=None):
+        page = chrome.Page(other, other.person()) if other else chrome.Page(browser, me)
         page.refusals = False
         pages.append(page)
         page.size(width, height)
@@ -116,11 +147,6 @@ def visit(browser, run):
 
 def shows(selector, words):
     return f"document.querySelector({json.dumps(selector)}).innerText.includes({json.dumps(words)})"
-
-
-def stored(page, where):
-    """Everything in localStorage or sessionStorage. Spreading them into an object gives nothing."""
-    return page.js(f"Object.keys({where}).map((name) => {where}.getItem(name)).join(' ')")
 
 
 def value(page, box="#text"):
@@ -144,10 +170,9 @@ def test_a_link_lets_one_page_in_and_leaves_the_address_bar(run, visit):
 
 def test_the_key_stays_in_the_tab(run, visit):
     page, key = visit(), run.perch.page_key
-    page.js("localStorage.setItem('probe', 'seen')")
-    kept = stored(page, "localStorage") + page.js("document.cookie + location.href")
-    assert "seen" in kept and key not in kept
-    assert stored(page, "sessionStorage") == key
+    assert page.js("history.state.key") == key
+    elsewhere = "[localStorage.length, sessionStorage.length, document.cookie, location.href]"
+    assert page.js(elsewhere) == [0, 0, "", run.address]
     page.js("location.reload()")
     page.until(shows("#windows", "trail"))
     assert page.sent and not [r for r in page.sent if key in json.dumps(r)]
@@ -181,47 +206,57 @@ def test_a_page_from_before_a_restart_needs_a_new_link(run, visit):
     time.sleep(1.5)
     assert page.js("navigator.locks.query().then((all) => all.pending.length)") == 0
     assert "after the restart" not in page.text()
-    page.js("location.reload()")
-    page.until(f"{shows('body', HOW)} && !{shows('body', 'trail')}", 8)
     page.refusals = True
 
 
-def test_what_another_program_left_in_the_browser_goes_away(run, visit):
-    """A program that had this port for a moment can leave a service worker, which then answers
-    in Perch's place."""
-    port = run.perch.port
+def test_what_another_program_left_in_the_browser_does_not_matter(run, visit):
+    """Files the browser keeps, or a service worker that answers in place of the server: all of it
+    stays with the port, and Perch has another one each time it starts."""
+    old = run.perch.port
     run.stop()
-    worker = b"""addEventListener('install', () => skipWaiting());
-      addEventListener('activate', (e) => e.waitUntil(clients.claim()));
-      addEventListener('fetch', (e) => e.respondWith(new Response('<p>not Perch</p>',
-        { headers: { 'Content-Type': 'text/html' } })));"""
-
-    class Other(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            kind = "text/javascript" if self.path == "/sw.js" else "text/html"
-            self.send_header("Content-Type", kind)
-            self.end_headers()
-            self.wfile.write(worker if self.path == "/sw.js" else b"<p>first</p>")
-
-        def log_message(self, *args):
-            pass
-
-    class Quiet(http.server.ThreadingHTTPServer):
-        server_bind = socketserver.TCPServer.server_bind  # the usual one asks for a network name
-
-    with Quiet(("127.0.0.1", port), Other) as other:
-        threading.Thread(target=other.serve_forever, daemon=True).start()
+    with stranger(old):
         page = visit(run.address, ready="p")
         page.js("navigator.serviceWorker.register('/sw.js')")
-        page.until("navigator.serviceWorker.controller !== null", 5)
-        other.shutdown()
+        page.until("navigator.serviceWorker.controller !== null")
     run.start()
-    assert run.perch.port == port
+    assert run.perch.port != old
+    visit()
+
+
+@pytest.mark.parametrize("name", ["/sw.js", "/app.js"])
+def test_a_worker_left_on_a_port_that_perch_gets_later_goes_away(run, visit, monkeypatch, name):
+    port = run.perch.port
+    run.stop()
+    with stranger(port):
+        page = visit(run.address + "somewhere", ready="p")
+        page.js(f"navigator.serviceWorker.register('{name}')")
+        page.until("navigator.serviceWorker.controller !== null")
+    monkeypatch.setattr(server, "_any_port", lambda: port)
+    monkeypatch.setattr(server.Perch, "allow_reuse_address", True)
+    run.start()
     first = visit(ready="p")
     assert first.text() == "not Perch"  # nothing can stop it once
     time.sleep(2.5)  # the browser looks for a newer worker shortly after each visit
-    visit().until(shows("#windows", "trail"))
+    visit()
+
+
+@pytest.fixture
+def forgetful():
+    """A browser whose owner lets no page store anything."""
+    it = chrome.Chrome({"profile": {"default_content_setting_values": {"cookies": 2}}})
+    yield it
+    it.close()
+
+
+def test_a_browser_that_stores_nothing_for_the_page_can_show_it(run, forgetful, visit):
+    pages = [visit(other=forgetful) for _ in range(2)]
+    refused = "(() => { try { return typeof sessionStorage } catch { return 'refused' } })()"
+    assert pages[0].js(refused) == "refused"
+    run.feed.post(BAKERY, "to both of you")
+    for page in pages:
+        page.until(shows("#posts > *", "to both of you"), 2)
+    pages[0].js("location.reload()")
+    pages[0].until(shows("#windows", "trail"))
 
 
 # what it shows
@@ -305,7 +340,7 @@ def test_text_from_a_window_stays_text(run, visit):
 
 @pytest.mark.parametrize("width", [1360, 420])
 def test_very_long_words_do_not_widen_the_page(run, visit, width):
-    run.store.start(900_009, "long", "/work/" + "f" * 300, "long")
+    run.store.start(900_009, "long", "/work/" + "W" * 44, "long")
     run.feed.post(SCOUT, "x" * 500)
     run.feed.card(900_009, job="j" * 120, step=1, total=999, done="d" * 400, next="n" * 200)
     run.feed.asks(900_009, "box", "q" * 500)
@@ -322,6 +357,53 @@ def test_very_long_words_do_not_widen_the_page(run, visit, width):
     page.js("document.querySelector('#posts').lastElementChild.scrollIntoView()")
     assert page.js(wide) == []
     assert page.js("document.documentElement.scrollWidth") <= width
+    sideways = (
+        "document.querySelectorAll('.left, .feed')].map((n) => n.scrollWidth - n.clientWidth)"
+    )
+    assert page.js(f"[...{sideways}") == [0, 0]
+
+
+def test_a_long_question_can_be_read_to_the_end(run, visit):
+    """Not only by hovering over it, which a keyboard or a finger can't."""
+    run.feed.asks(SCOUT, "box", "word " * 97 + "and the end?")
+    page = visit()
+    page.until(shows("#asks > :nth-child(3)", "and the end?"))
+    hidden = "[...document.querySelectorAll('#asks p')].map((p) => p.scrollHeight - p.clientHeight)"
+    assert max(page.js(hidden)) <= 1
+
+
+def test_piled_up_accents_stay_in_their_own_line(run, visit):
+    run.feed.post(SCOUT, "Z" + "\u0300\u0316" * 120 + " algo")
+    page = visit()
+    assert page.js("getComputedStyle(document.querySelector('.post p')).overflowY") == "clip"
+
+
+def test_text_boxes_are_easy_to_find(run, visit):
+    """The usual minimum: their edge stands out from what is around it by 3 to 1."""
+    page = visit()
+    page.click("#settings button", "Change")
+    seen = page.js("""['#text', '#query', '#owner'].map((name) => {
+      const look = getComputedStyle(document.querySelector(name));
+      return [look.borderBottomColor, look.backgroundColor];
+    })""")
+    behind = {"#text": "rgb(255, 255, 255)", "#query": "rgb(255, 255, 255)", "#owner": ASK}
+    for (name, around), (edge, _) in zip(behind.items(), seen):
+        assert contrast(edge, around) >= 3, (name, edge, around)
+
+
+ASK = "rgb(255, 243, 209)"
+
+
+def contrast(one: str, two: str) -> float:
+    def light(color: str) -> float:
+        parts = [int(n) / 255 for n in color[4:-1].split(", ")]
+        red, green, blue = (
+            p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    dark, bright = sorted((light(one), light(two)))
+    return (bright + 0.05) / (dark + 0.05)
 
 
 @pytest.mark.parametrize(
@@ -475,8 +557,8 @@ def test_a_server_that_hangs_counts_as_gone(run, visit, monkeypatch):
 
 @pytest.mark.parametrize("trick", ["makes something up", "passes it on to the real Perch"])
 def test_a_stranger_on_the_port_gets_nothing(run, visit, trick):
-    """Not from an open page, and not from the next one when Perch is back on the port: the
-    browser would use a connection again that it still has."""
+    """Not from an open page, and not from the next one when Perch is back: a browser uses the
+    connections again that it still has to an address."""
     old, port = visit(), run.perch.port
     seen, links, closed = [], [], []
     run.stop()
@@ -485,7 +567,7 @@ def test_a_stranger_on_the_port_gets_nothing(run, visit, trick):
         if trick == "makes something up" or not run.thread.is_alive():
             size = b"" if len(seen) % 2 else b"Content-Length: 9\r\n"  # or a line that stays open
             return b"HTTP/1.1 200 OK\r\nX-Perch: made-up\r\n%s\r\ndata: 1\n\n" % size
-        with socket.create_connection(("127.0.0.1", port)) as real:
+        with socket.create_connection(("127.0.0.1", run.perch.port)) as real:
             real.sendall(data)
             return real.recv(65536)
 
@@ -520,7 +602,7 @@ def test_a_stranger_on_the_port_gets_nothing(run, visit, trick):
     assert closed  # the page doesn't leave the line open that it didn't believe
     before = len(seen)
     run.start()
-    assert before >= 2 and run.perch.port == port  # and the stranger still holds its connections
+    assert before >= 2 and run.perch.port != port  # and the stranger still holds its connections
     new = visit()
     run.feed.post(BAKERY, "only for Sam")
     new.until(shows("#posts > *", "only for Sam"), 5)
@@ -594,6 +676,8 @@ def test_a_refused_post_says_why_and_keeps_the_text(run, visit):
     page.press("Enter")
     page.until(shows("#compose", "No window here is called @nobody."))
     assert value(page) == "@nobody hello"
+    page.type("!")
+    assert "No window" not in page.text("#compose")  # it was about what stood there before
     page.js("document.querySelector('#text').select()")
     page.type("x" * 501)
     assert "501 of 500" in page.text("#compose")
@@ -616,6 +700,35 @@ def test_a_huge_paste_is_refused_in_words(run, visit):
     page.until(shows("#compose", "That is too much at once."))
     assert len(value(page)) == 200_000
     assert not page.js("document.querySelector('#notice').innerText")
+    page.refusals = True
+
+
+def test_a_post_without_an_answer_can_be_sent_again(run, visit, monkeypatch):
+    post, fields = server.PAGE["post"]
+    slow = []
+
+    def answers_late(feed, **given):
+        got = post(feed, **given)
+        if not slow:
+            slow.append(True)
+            time.sleep(1)
+        return got
+
+    monkeypatch.setitem(server.PAGE, "post", (answers_late, fields))
+    page = visit(before=FASTER)
+    page.click("#text")
+    page.type("only once")
+    page.press("Enter")
+    page.until(shows("#compose", "No answer from Perch. You can send it again."))
+    assert value(page) == "only once"
+    page.press("Enter")
+    page.until("!document.querySelector('#text').value")
+    assert "No answer" not in page.text("#compose")
+    assert [p["text"] for p in run.store.posts()].count("only once") == 1
+    page.type("only once")  # meant this time
+    page.press("Enter")
+    page.until("!document.querySelector('#text').value")
+    assert [p["text"] for p in run.store.posts()].count("only once") == 2
     page.refusals = True
 
 
@@ -709,6 +822,16 @@ def test_a_new_reaction_can_be_picked(run, visit):
     page.click("#posts > :first-child button", "👀")
     page.until(shows("#posts > :first-child", "👀 1"))
     assert run.store.posts(limit=1)[0]["reactions"][-1] == {"emoji": "👀", "count": 1, "mine": True}
+
+
+def test_a_reaction_from_the_keyboard_keeps_the_place(run, visit):
+    page = visit()
+    page.js("document.querySelector('#posts > :nth-child(2) .pick summary').focus()")
+    for key in ("Enter", "Tab", "Enter"):
+        page.press(key)
+    page.until(shows("#posts > :nth-child(2)", "👍 1"))
+    spot = "document.querySelector('#posts > :nth-child(2) [aria-label=\"Add a reaction\"]')"
+    assert page.js(f"document.activeElement === {spot}")
 
 
 def test_every_offered_reaction_is_one_perch_accepts(run, visit):
@@ -865,10 +988,12 @@ def test_the_name_can_be_changed(run, visit):
     page.refusals = True
 
 
-# Stands in for the system's alerts, which a headless browser can't show.
+# Stands in for the system's alerts, which a headless browser can't show. Like a browser it keeps
+# the permission for each address.
 ALERTS = """window.shown = []; window.closed_ = 0; window.asked = 0; window.answer = 'granted';
-window.Notification = class { static permission = localStorage.alerts ? 'granted' : 'default';
-  static async requestPermission() { asked++; return Notification.permission = answer; }
+window.Notification = class { static permission = localStorage.allowed ?? 'default';
+  static async requestPermission() { asked++;
+    return Notification.permission = localStorage.allowed = answer; }
   constructor(title, more = {}) { shown.push([title, more]); }
   close() { closed_++; } };"""
 
@@ -899,6 +1024,23 @@ def test_alerts_name_the_window_and_never_the_question(run, visit):
     run.feed.asks(BAKERY, "plan", "Another one")
     page.until(shows("#asks", "Another one"))
     assert page.js("shown.length") == 0
+
+
+@pytest.mark.parametrize("answer", ["granted", "denied"])
+def test_alerts_come_back_with_one_click_after_a_restart(run, visit, answer):
+    page = visit(before=ALERTS)
+    assert page.js("document.querySelector('#again').hidden")
+    page.click("#alerts")
+    page.until("shown.length === 1")
+    run.stop()
+    run.start()
+    page.refusals = True
+    new = visit(before=ALERTS + f"window.answer = '{answer}';")
+    assert "Allow alerts again" in new.text("#again") and new.js("asked") == 0
+    new.click("#again button")
+    new.until("document.querySelector('#again').hidden")
+    on = new.js("document.querySelector('#alerts').getAttribute('aria-checked')")
+    assert (on, new.js("shown.length")) == (("true", 1) if answer == "granted" else ("false", 0))
 
 
 def test_alerts_that_the_browser_blocks_are_not_shown_as_on(run, visit):

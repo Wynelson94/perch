@@ -63,6 +63,41 @@ def test_other_restarts_stay_private(store, source):
     assert store.start(1, "talk-b", "/work/client", None, source)["private"]
 
 
+def test_a_post_that_is_sent_again_is_not_posted_twice(store):
+    """The page and a window try again when they got no answer, and then it may be there already."""
+    add(store, 1, "docs")
+    for pid in (None, 1):
+        first = store.post(pid, "hello", once=f"{pid}-a")
+        assert store.post(pid, "hello", once=f"{pid}-a")["id"] == first["id"]
+        assert store.post(pid, "hello", once=f"{pid}-b")["id"] > first["id"]
+        assert store.post(pid, "hello")["id"] != store.post(pid, "hello")["id"]
+    assert len(store.posts()) == 8
+
+
+def test_a_card_the_owner_cleared_does_not_come_back_with_an_older_report(store, clock):
+    window = add(store, 1, "docs")
+    asked = clock()
+    clock.tick(1)
+    store.ask(1, "permission", "git push?")
+    (card,) = store.snapshot()["asks"]
+    clock.tick(1)
+    store.clear_ask(card["id"])
+    store.ask(1, "permission", "git push?", at=asked)
+    assert store.snapshot()["asks"] == []
+    clock.tick(1)
+    store.ask(1, "permission", "git pull?")
+    assert store.snapshot()["asks"][0]["window"]["id"] == window["id"]
+
+
+@pytest.mark.parametrize("emoji", ["🙂", "🙂\ufe0f"])
+def test_no_window_can_take_the_owners_picture(store, emoji):
+    add(store, 1, "docs")
+    with pytest.raises(Refused, match="owner"):
+        store.rename(1, "wren", emoji)
+    store.post(None, "hello")
+    store.react(1, 1, emoji)  # as a reaction it is fine
+
+
 def test_a_fork_of_a_private_window_starts_private(store):
     """Claude Code doesn't say which window was forked, so the folder has to do."""
     window = store.start(1, "talk-a", "/work/client", "docs", "startup")

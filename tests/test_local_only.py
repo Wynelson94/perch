@@ -132,7 +132,7 @@ def test_only_these_programs_are_ever_started(monkeypatch):
     monkeypatch.setattr(system.subprocess, "run", Child)
     monkeypatch.setattr(system.webbrowser, "open", lambda url: started.append(["browser", url]))
     system.start_server()
-    system.same_account(50000)
+    system.same_account(50000, 47717)
     system.open_page("http://127.0.0.1:47717/#code")
     programs = {Path(command[0]).name for command in started}
     allowed = {Path(sys.executable).name, "lsof", "open", "browser"}

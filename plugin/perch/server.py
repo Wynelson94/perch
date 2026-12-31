@@ -24,7 +24,6 @@ from .feed import Feed
 from .store import Newer, Refused, Store
 
 ADDRESS = "127.0.0.1"  # this computer only; never a setting
-FIRST_PORT, PORTS = 47717, 10
 BODY_MAX = 64 * 1024
 HERE = Path(__file__).resolve().parent
 
@@ -45,7 +44,8 @@ PAGE_FILES = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 # Perch has no service worker. A browser asks for one when another program on this port once left
-# one behind, which would go on answering in Perch's place. This one removes itself.
+# one behind, which would go on answering in Perch's place, whatever it is called. This one removes
+# itself.
 NO_WORKER = b"""addEventListener('install', () => skipWaiting());
 addEventListener('activate', () => registration.unregister());
 """
@@ -62,7 +62,7 @@ WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "rest": (Feed.rest, {"pid": int, "at?": float}),
     "end": (Feed.end, {"pid": int}),
     "listen": (Feed.listen, {**_WHO, "started": float, "got?": int}),
-    "post": (Feed.post, {"pid": int, "text": str}),
+    "post": (Feed.post, {"pid": int, "text": str, "once?": str}),
     "card": (
         Feed.card,
         {"pid": int, "job?": str, "step?": int, "total?": int, "done?": str, "next?": str},
@@ -76,12 +76,13 @@ WINDOW: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "join": (Feed.join, _WHO),
 }
 PAGE: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
-    "post": (Feed.page_post, {"text": str}),
+    "post": (Feed.page_post, {"text": str, "once?": str}),
     "react": (Feed.page_react, {"post": int, "emoji": str}),
     "clear": (Feed.page_clear, {"id": int}),
     "allow": (Feed.page_allow, {"id": int}),
     "private": (Feed.page_private, {"id": int, "on": bool}),
     "owner": (Feed.page_owner, {"name": str}),
+    "alerts": (Feed.page_alerts, {"on": bool}),
 }
 
 
@@ -97,7 +98,7 @@ class _Stop(Exception):
 
 class Perch(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = os.name != "nt"  # on Windows it would let another program share the port
+    allow_reuse_address = allow_reuse_port = False  # it never shares a port with another program
 
     def __init__(self, idle_exit: float = 600.0, sweep_every: float = 5.0) -> None:
         self.idle_exit, self.sweep_every = idle_exit, sweep_every
@@ -116,13 +117,12 @@ class Perch(ThreadingHTTPServer):
         }
         self._working = threading.Condition()
         self._requests = 0
-        first = int(os.environ.get("PERCH_PORT") or FIRST_PORT)  # tests keep out of the way
-        for port in range(first, first + PORTS):
+        for tries in range(20):
             try:
-                super().__init__((ADDRESS, port), Handler)
+                super().__init__((ADDRESS, _any_port()), Handler)
                 break
             except OSError:
-                if port == first + PORTS - 1:
+                if tries == 19:
                     self._let_go()
                     raise
         self.port = int(self.server_address[1])
@@ -200,6 +200,12 @@ class Perch(ThreadingHTTPServer):
             self._working.notify_all()
 
 
+def _any_port() -> int:
+    """Another one each time. What a stranger who had Perch's last port left in a browser stays
+    with that port: an open connection, a service worker, files to keep."""
+    return 49152 + secrets.randbelow(2**14)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 5  # until a key was shown; then it is 60
@@ -261,18 +267,18 @@ class Handler(BaseHTTPRequestHandler):
         self._same_site()
         url = urlsplit(self.path)
         method, path = self.command, url.path
-        if method == "GET" and path in self.server.files:
+        if self.headers.get("Service-Worker"):
+            self._reply(200, NO_WORKER, "text/javascript; charset=utf-8")
+        elif method == "GET" and path in self.server.files:
             self._reply(200, *self.server.files[path])
         elif method == "GET" and path == "/api/hello":
             nonce = parse_qs(url.query).get("n", [""])[0][:100]
             proof = home.proof(self.server.key, nonce, self.client_address[1], self.server.port)
             self._reply(200, {"perch": __version__, "proof": proof})
-        elif self.headers.get("Service-Worker"):
-            self._reply(200, NO_WORKER, "text/javascript; charset=utf-8")
         elif method == "POST" and path == "/api/page/enter":
             code = _fields(body, {"code": str})["code"]
             # everyone on this computer can see the command that opens the page, with the code in it
-            if not system.same_account(self.client_address[1]):
+            if not system.same_account(self.client_address[1], self.server.port):
                 raise _Stop(403, "That link only works for the account that runs Perch.")
             if not self.server.feed.enter(code):
                 raise _Stop(403, "That link has been used or is too old.")
@@ -388,6 +394,8 @@ class Handler(BaseHTTPRequestHandler):
         with feed.page():
             while not feed.closing and not self._gone():
                 now = feed.next_change(seen, 0 if seen < 0 else 15)
+                if feed.closing:
+                    break
                 self.wfile.write(
                     b": still here\n\n" if now == seen else f"data: {now}\n\n".encode()
                 )

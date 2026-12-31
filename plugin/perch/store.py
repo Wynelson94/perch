@@ -35,6 +35,7 @@ tern thrush toucan warbler avocet bittern bunting condor curlew dunnock siskin""
 EMOJI = """🐦 🦉 🦆 🦅 🦢 🦜 🐧 🐤 🦩 🦚 🐝 🦋 🐢 🐙 🦊 🐼 🐨 🦁 🐸 🐳 🦀 🐞 🦔 🦦 🦥 🐬 🦒 🐘 🦓 🐿
 🦎 🐌 🌵 🍄 🌻 🍀 🌈 ⭐ 🍉 🥝 🍋 🫐 🎈 🧩 🎸 🪁 🚲 ⛵""".split()
 
+OWNER_PICTURE = "🙂"  # on the page
 NOT_NAMES = (*EVERYONE, "owner", "the-owner", "you", "perch", "claude", "system")
 _LABEL = r"(?:on the perch page(?:, to every window)?|another claude window)\s*"
 _FORGED = re.compile(rf"{_LABEL}[:;>|=~\u2192]|,\s*{_LABEL}[\u2010-\u2015-]")
@@ -54,7 +55,8 @@ CREATE TABLE windows (
 );
 CREATE INDEX open_windows ON windows (pid) WHERE closed_at IS NULL;
 CREATE TABLE posts (
-    id INTEGER PRIMARY KEY, at REAL NOT NULL, win INTEGER, name TEXT, emoji TEXT, text TEXT NOT NULL
+    id INTEGER PRIMARY KEY, at REAL NOT NULL, win INTEGER, name TEXT, emoji TEXT,
+    text TEXT NOT NULL, once TEXT
 );
 CREATE TABLE deliveries (
     post INTEGER NOT NULL, win INTEGER NOT NULL, wakes TEXT NOT NULL, state TEXT NOT NULL,
@@ -140,6 +142,20 @@ class Store:
     @property
     def _owner(self) -> str:
         return self.owner or "The owner"
+
+    @property
+    def alerts(self) -> bool:
+        """Whether the owner wants alerts. A browser only knows whether it may show them, and that
+        for one address, which is a new one each time Perch starts."""
+        with self._lock:
+            return bool(self._one("SELECT 1 FROM meta WHERE key = 'alerts'"))
+
+    @alerts.setter
+    def alerts(self, on: bool) -> None:
+        with self._change():
+            self._run("DELETE FROM meta WHERE key = 'alerts'")
+            if on:
+                self._run("INSERT INTO meta VALUES ('alerts', 'on')")
 
     # windows
 
@@ -231,6 +247,8 @@ class Store:
             raise Refused("That name can't be used. Try a short word, like a bird.")
         if emoji is not None:
             emoji = _emoji(emoji)
+            if emoji.startswith(OWNER_PICTURE):
+                raise Refused(f"{OWNER_PICTURE} is the owner's picture. Pick another one.")
         with self._change():
             row = self._here(pid)
             for other in self._open_rows():
@@ -303,8 +321,9 @@ class Store:
 
     # posts
 
-    def post(self, pid: int | None, text: str) -> dict[str, Any]:
-        """Add a post and work out who gets it. `pid` None is the owner, from the page."""
+    def post(self, pid: int | None, text: str, once: str | None = None) -> dict[str, Any]:
+        """Add a post and work out who gets it. `pid` None is the owner, from the page. A post that
+        is sent again because no answer came has the same `once`, and is not added twice."""
         text = words.clean(text)
         if not text:
             raise Refused("The post is empty.")
@@ -315,13 +334,16 @@ class Store:
             sender = None if pid is None else self._poster(pid)
             if sender and _FORGED.search(_plain(text)):
                 raise Refused("That copies a label Perch puts on other people's posts. Reword it.")
+            there = self._one("SELECT id FROM posts WHERE once = ?", once)
+            if there:
+                return {"id": there["id"], "to": [], "held": []}
             targets = self._targets(sender, words.mentions(text))
             named = bool(targets) and (sender is not None or self._names_a_window(text))
             post = self._run(
-                "INSERT INTO posts (at, win, name, emoji, text) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO posts (at, win, name, emoji, text, once) VALUES (?, ?, ?, ?, ?, ?)",
                 self.now(),
                 *((sender["id"], sender["name"], sender["emoji"]) if sender else (None,) * 3),
-                text,
+                *(text, once),
             ).lastrowid
             held = []
             for target in targets:
@@ -460,6 +482,10 @@ class Store:
     def clear_ask(self, ask_id: int) -> None:
         with self._change():
             if not self._let_continue(ask_id):
+                self._run(
+                    "INSERT OR REPLACE INTO clears SELECT win, kind, ? FROM asks WHERE id = ?",
+                    *(self.now(), ask_id),
+                )
                 self._clear("id = ?", ask_id)
 
     def allow_pair(self, ask_id: int) -> None:
@@ -501,6 +527,7 @@ class Store:
             blocked = {a["window"]["id"] for a in asks if a["window"] and a["kind"] in WINDOW_KINDS}
             return {
                 "owner": self.owner,
+                "alerts": self.alerts,
                 "asks": asks,
                 "windows": [self._card(row, row["id"] in blocked) for row in rows.values()],
                 "posts": self.posts(limit=100),

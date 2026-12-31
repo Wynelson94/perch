@@ -46,7 +46,8 @@ class Feed:
 
     def close(self) -> None:
         self.closing = True
-        self._touch()
+        with self._changed:
+            self._changed.notify_all()  # it ends every wait, but it is no change
 
     def next_change(self, seen: int, wait: float) -> int:
         with self._changed:
@@ -185,8 +186,8 @@ class Feed:
 
     # what windows run
 
-    def post(self, pid: int, text: str) -> Reply:
-        got = self.store.post(pid, text)
+    def post(self, pid: int, text: str, once: str | None = None) -> Reply:
+        got = self.store.post(pid, text, once)
         self._touch()
         to = f" to {', '.join('@' + name for name in got['to'])}" if got["to"] else ""
         said = f"Posted (#{got['id']}){to}."
@@ -297,8 +298,8 @@ class Feed:
     def state(self) -> Reply:
         return {**self.store.snapshot(), "now": self.store.now(), "version": __version__}
 
-    def page_post(self, text: str) -> Reply:
-        got = self.store.post(None, text)
+    def page_post(self, text: str, once: str | None = None) -> Reply:
+        got = self.store.post(None, text, once)
         self._touch()
         return got
 
@@ -324,6 +325,11 @@ class Feed:
 
     def page_owner(self, name: str) -> Reply:
         self.store.owner = name
+        self._touch()
+        return {}
+
+    def page_alerts(self, on: bool) -> Reply:
+        self.store.alerts = on
         self._touch()
         return {}
 

@@ -168,6 +168,34 @@ def test_no_posts_for_a_window_whose_hooks_do_not_answer(feed):
     assert listen(feed)["lines"] == [f"Sam, on the Perch page: @{name} and this"]
 
 
+def test_the_end_of_perch_is_no_change(feed):
+    """Otherwise every open page asks for the state at the very moment its port becomes free."""
+    start(feed, title="docs")
+    ended = []
+    waits = [lambda: listen(feed, wait=9), lambda: feed.next_change(feed._rev, 9)]
+    threads = [threading.Thread(target=lambda w=w: ended.append(w())) for w in waits]
+    for thread in threads:
+        thread.start()
+    time.sleep(0.1)
+    seen = feed._rev
+    feed.close()
+    for thread in threads:
+        thread.join(1)
+    assert len(ended) == 2 and seen in ended  # both at once, and with nothing new
+    assert feed.next_change(seen, 5) == seen
+
+
+def test_the_wish_for_alerts_is_remembered(tmp_path, feed):
+    """The browser forgets it with every new address, and Perch has one each time it starts."""
+    assert not feed.state()["alerts"]
+    feed.page_alerts(True)
+    feed.store.close()
+    after = Feed(Store(tmp_path / "feed.db"))
+    assert after.state()["alerts"]
+    after.page_alerts(False)
+    assert not after.state()["alerts"]
+
+
 def test_a_call_that_brings_nothing_new_is_no_change(feed):
     start(feed, title="docs")
     listen(feed)

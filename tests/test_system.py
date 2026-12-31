@@ -46,17 +46,18 @@ def link():
 
 
 def test_a_connection_of_this_account_is_recognised(link):
-    ours, _ = link
-    assert system.same_account(ours.getsockname()[1])
+    ours, theirs = link
+    assert system.same_account(ours.getsockname()[1], theirs.getsockname()[1])
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="a Mac only lists this account's own")
 def test_a_connection_this_account_may_not_see_is_someone_elses(link):
     ours, theirs = link
-    port = ours.getsockname()[1]
+    port, perch = ours.getsockname()[1], theirs.getsockname()[1]
+    assert not system.same_account(port, perch - 1)  # from the same port, but to somewhere else
     ours.close()
     theirs.close()
-    assert not system.same_account(port)
+    assert not system.same_account(port, perch)
 
 
 @pytest.mark.parametrize(
@@ -66,7 +67,10 @@ def test_a_connection_this_account_may_not_see_is_someone_elses(link):
         ("6.8.0-generic", 0xC351, False),
         ("6.8.0-generic", 0xC352, True),  # root; Windows' browser reaches a Linux inside it as root
         ("6.8.0-generic", 0xC353, False),  # the same address, written the IPv6 way
+        ("6.8.0-generic", 0xC357, True),
         ("6.8.0-generic", 0xC354, False),  # already gone again
+        ("6.8.0-generic", 0xC355, False),  # we have one from the same port to somewhere else
+        ("6.8.0-generic", 0xC356, True),  # and the other way round
         ("5.15.0-microsoft-standard-WSL2", 0xC354, True),  # or a program on the Windows side
         ("5.15.0-microsoft-standard-WSL2", 0xC351, False),
     ],
@@ -79,16 +83,21 @@ def test_whose_connection_it_is_on_linux(monkeypatch, tmp_path, kernel, port, ou
         f"   1: 0100007F:C350 0100007F:BA65 01 {rest}  1001 0 2\n"
         f"   2: 0100007F:C351 0100007F:BA65 01 {rest}  1002 0 3\n"
         f"   3: 0100007F:C352 0100007F:BA65 01 {rest}     0 0 4\n"
+        f"   4: 0100007F:C355 0100007F:1F90 01 {rest}  1001 0 5\n"
+        f"   5: 0100007F:C355 0100007F:BA65 01 {rest}  1002 0 6\n"
+        f"   6: 0100007F:C356 0100007F:1F90 01 {rest}  1002 0 7\n"
+        f"   7: 0100007F:C356 0100007F:BA65 01 {rest}  1001 0 8\n"
     )
     mapped = "0000000000000000FFFF0000"
     (tmp_path / "tcp6").write_text(
-        f"{head}   0: {mapped}0100007F:C353 {mapped}0100007F:BA65 01 {rest}  1002 0 5\n"
+        f"{head}   0: {mapped}0100007F:C353 {mapped}0100007F:BA65 01 {rest}  1002 0 9\n"
+        f"   1: {mapped}0100007F:C357 {mapped}0100007F:BA65 01 {rest}  1001 0 10\n"
     )
     monkeypatch.setattr(system, "CONNECTIONS", (tmp_path / "tcp", tmp_path / "tcp6"))
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(system.platform, "release", lambda: kernel)
     monkeypatch.setattr(os, "getuid", lambda: 1001, raising=False)
-    assert system.same_account(port) is ours
+    assert system.same_account(port, 0xBA65) is ours
 
 
 @pytest.mark.parametrize("trouble", [FileNotFoundError(), subprocess.TimeoutExpired("lsof", 5)])
@@ -98,7 +107,7 @@ def test_when_nobody_can_tell_whose_it_is_the_code_alone_decides(monkeypatch, tr
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(system.subprocess, "run", fails)
-    assert system.same_account(50000)
+    assert system.same_account(50000, 47717)
 
 
 def test_os_kill_is_used_in_one_place_only():

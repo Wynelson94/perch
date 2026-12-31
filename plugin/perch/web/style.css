@@ -68,7 +68,7 @@ input, textarea {
   width: 100%;
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 8px;
   background: var(--panel);
 }
@@ -102,16 +102,8 @@ input, textarea {
   border-radius: 10px;
   padding: 12px 14px;
 }
-.ask p {
-  margin: 4px 0 8px;
-  font-size: 16px;
-  display: -webkit-box; /* the whole question is in its window */
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  overflow: hidden;
-}
-.ask .problem { display: block; font-size: 14px; margin: 8px 0 0; }
-.ask .problem:empty { display: none; }
+.ask p { margin: 4px 0 8px; font-size: 16px; }
+.ask .problem { font-size: 14px; margin: 8px 0 0; }
 .ask .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .ask button:not(.main) {
   flex: none;
@@ -123,7 +115,7 @@ input, textarea {
 }
 #hello { margin-bottom: 6px; }
 #hello label { display: block; margin-bottom: 8px; font-weight: 650; }
-#hello input { background: var(--bg); border-color: var(--ask-line); }
+#hello input { background: var(--bg); }
 
 /* the windows */
 .window { border-top: 1px solid var(--line); }
@@ -136,7 +128,13 @@ input, textarea {
   border-radius: 6px;
 }
 .window summary::-webkit-details-marker { display: none; }
-.window .body { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.window .body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long folder name is cut, not pushed out */
+  overflow-wrap: anywhere;
+}
 .title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; padding-right: 17px; }
 .folder {
   flex: 1;
@@ -219,7 +217,7 @@ input, textarea {
 #names [aria-selected="true"] { background: var(--act); color: #fff; }
 #query {
   padding: 9px 12px;
-  border: solid var(--line);
+  border: solid var(--edge);
   border-width: 0 0 1px;
   border-radius: 0;
   background: none;
@@ -231,6 +229,7 @@ input, textarea {
 .post p { margin-top: 2px; }
 .post p:not(.small) { font-size: 16px; }
 .at { color: var(--act); font-weight: 600; }
+.post p, .ask p, .window [dir] { overflow: clip; } /* piled-up accents stay in their own line */
 .reactions { display: flex; flex-wrap: wrap; gap: 6px; }
 .reactions button {
   margin-top: 6px;

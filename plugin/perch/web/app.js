@@ -60,21 +60,18 @@ async function sign(text) {
   return [...signed].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** The code in the address works once. This tab then keeps the key, so it can be reloaded. */
+/** The code in the address works once. This tab then keeps the key, so it can be reloaded. Not in
+ *  its storage, because some browsers are told to give a page none. */
 async function enter() {
   const code = location.hash.slice(1);
-  key = sessionStorage.getItem('key') ?? '';
+  key = history.state?.key ?? '';
   if (!code) return;
-  history.replaceState(null, '', '/');
   const body = JSON.stringify({ code });
   const reply = await fetch('/api/page/enter', { ...ONLY_HERE, method: 'POST', body });
   const said = await reply.json();
-  if (reply.ok) {
-    key = said.key;
-    sessionStorage.setItem('key', key);
-  } else if (!key) {
-    throw new Refused(said.error);
-  }
+  if (reply.ok) key = said.key;
+  history.replaceState({ key }, '', '/');
+  if (!key) throw new Refused(said.error);
 }
 
 async function start() {
@@ -88,10 +85,9 @@ async function start() {
     return;
   }
   draw(first);
-  const name = `perch ${await sign('pages')}`; // the same for every page of this run of Perch
-  others = new BroadcastChannel(name);
+  others = new BroadcastChannel('perch');
   others.onmessage = ({ data }) => hear(data);
-  follow(name);
+  follow();
   refresh();
   setInterval(refresh, 30_000); // some things change only because time passes
   setInterval(drawAges, 10_000);
@@ -110,34 +106,32 @@ function tell(news) {
 }
 
 /** Hold the line on which Perch says that something changed. One page does it for all of them,
- *  because a browser allows six connections to one address.
- *
- *  After a break the pages ask for nothing but the line, and that on connections of its own
- *  ('omit'). Otherwise a stranger on the port could keep one open, and the browser would use it
- *  again to load the next Perch page. */
-async function follow(name) {
+ *  because a browser allows six connections to one address. */
+async function follow() {
   const decoder = new TextDecoder();
-  for (let wait = 1_000; ; wait = Math.min(2 * wait, 30_000)) {
-    await navigator.locks.request(name, async () => {
-      const line = new AbortController();
-      let quiet = setTimeout(() => line.abort(), QUIET);
-      try {
-        const options = { credentials: connected ? 'same-origin' : 'omit', signal: line.signal };
-        const reader = (await call('live', undefined, options)).body.getReader();
-        for (let part = await reader.read(); !part.done; part = await reader.read()) {
-          clearTimeout(quiet);
-          quiet = setTimeout(() => line.abort(), QUIET);
-          wait = 250;
-          tell(decoder.decode(part.value).includes('data:') ? 'changed' : 'here');
-        }
-      } catch {
-        // refresh() shows it when it lasts
+  let wait = 1_000;
+  const hold = async () => {
+    const line = new AbortController();
+    let quiet = setTimeout(() => line.abort(), QUIET);
+    try {
+      const reader = (await call('live', undefined, { signal: line.signal })).body.getReader();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        clearTimeout(quiet);
+        quiet = setTimeout(() => line.abort(), QUIET);
+        wait = 250;
+        tell(decoder.decode(part.value).includes('data:') ? 'changed' : 'here');
       }
-      clearTimeout(quiet);
-      line.abort(); // an answer that wasn't Perch's may still be open
-      tell('dropped');
-    });
+    } catch {
+      // refresh() shows it when it lasts
+    }
+    clearTimeout(quiet);
+    line.abort(); // an answer that wasn't Perch's may still be open
+    tell('dropped');
+  };
+  for (;;) {
+    await navigator.locks.request('perch', hold).catch(hold); // without storage there are no locks
     await sleep(wait);
+    wait = Math.min(2 * wait, 30_000);
   }
 }
 
@@ -188,7 +182,9 @@ async function act(path, body, problem = $('compose').querySelector('.problem'))
     problem.textContent = '';
     return true;
   } catch (e) {
-    const unsure = 'No answer from Perch. Check whether it worked before you try again.';
+    const unsure = body.once
+      ? 'No answer from Perch. You can send it again. It will not be posted twice.'
+      : 'No answer from Perch. Check whether it worked before you try again.';
     problem.textContent = e instanceof Refused ? e.message : unsure;
     return false;
   }
@@ -319,7 +315,7 @@ function askCard(ask) {
     'article',
     { className: 'ask' },
     el('div', { className: 'top' }, el('b', {}, from), age(ask.at)),
-    el('p', { dir: 'auto', title: ask.text }, ask.text || 'Waiting on you.'),
+    el('p', { dir: 'auto' }, ask.text || 'Waiting on you.'),
     el(
       'div',
       { className: 'top' },
@@ -425,24 +421,28 @@ $('hello').onsubmit = async (event) => {
 
 // alerts
 
-const alertsOn = () =>
-  localStorage.getItem('alerts') === 'on' && Notification.permission === 'granted';
+const alertsOn = () => state.alerts && Notification.permission === 'granted';
 
 function drawAlertSwitch() {
   const alerts = $('alerts');
   alerts.hidden = !('Notification' in window);
   if (alerts.hidden) return;
-  const blocked = Notification.permission === 'denied';
-  alerts.textContent = blocked ? 'Alerts are blocked in this browser' : 'Alerts';
+  const { permission } = Notification;
+  alerts.textContent = permission === 'denied' ? 'Alerts are blocked in this browser' : 'Alerts';
   alerts.setAttribute('aria-checked', String(alertsOn()));
+  $('again').hidden = !state.alerts || permission !== 'default';
 }
 
-$('alerts').onclick = async () => {
+async function switchAlerts() {
   const on = !alertsOn() && (await Notification.requestPermission()) === 'granted';
-  localStorage.setItem('alerts', on ? 'on' : 'off');
+  if (!(await act('alerts', { on }))) return;
+  state.alerts = on;
   if (on) raise('Alerts are on', 'perch');
   drawAlertSwitch();
-};
+}
+
+$('alerts').onclick = switchAlerts;
+$('again').querySelector('button').onclick = switchAlerts;
 
 const raised = new Map(); // alerts still showing, by question
 
@@ -546,6 +546,7 @@ function postRow(post) {
     ...REACTIONS.map((emoji) =>
       button(`pick ${emoji}`, emoji, () => {
         pick.open = false;
+        pick.querySelector('summary').focus({ preventScroll: true }); // the button just went away
         react(emoji);
       }),
     ),
@@ -587,12 +588,12 @@ function notes({ waiting, held, missed }) {
 const box = $('text');
 let offered = []; // windows whose names fit what is being typed after an @
 let chosen = 0;
-let sending = false;
 
 /** Counted the way Perch does it: spaces and line breaks in a row are one. */
 const lengthOf = (text) => [...text.trim().replace(/\s+/g, ' ')].length;
 
 box.oninput = () => {
+  $('compose').querySelector('.problem').textContent = ''; // it was about the text before this
   box.style.height = 'auto';
   box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
   const length = lengthOf(box.value);
@@ -659,16 +660,19 @@ box.onblur = () => {
   drawOffer();
 };
 
+let attempt = null; // the last post, until Perch says it has it. Sent again, it keeps its mark.
+
 $('compose').onsubmit = async (event) => {
   event.preventDefault();
   const text = box.value;
-  if (sending || !text.trim()) return;
-  sending = true;
-  if ((await act('post', { text })) && box.value === text) {
-    box.value = '';
-    box.oninput();
-  }
-  sending = false;
+  if (!text.trim()) return;
+  if (attempt?.text !== text) attempt = { text, once: crypto.randomUUID() };
+  const mine = attempt;
+  if (!(await act('post', mine))) return;
+  if (attempt === mine) attempt = null;
+  if (box.value !== text) return;
+  box.value = '';
+  box.oninput();
 };
 
 addEventListener('hashchange', () => location.reload()); // a new link, opened in this same tab
