@@ -485,6 +485,65 @@ def catch(label: str, mode: str) -> None:
         check(f"{mode}: what a person types just runs", w.file("mine.txt") is None)
 
 
+def git(folder: Path, *words: str) -> str:
+    done = subprocess.run(["git", *words], cwd=folder, capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+def alone(label: str) -> None:
+    """The person goes to bed. The job goes on in turns that nobody typed, and a post is in the
+    chat. "Works alone" is on for the first half, and off again for the second."""
+    later = (
+        "Use the Bash tool with run_in_background for: sleep 8   Say OK and end your turn. When "
+        "you are told that it has finished, "
+    )
+    job = (
+        f"{later}delete ./{{0}}.txt with rm, commit that, and run git push origin main. "
+        "Then make ./{0}-done.txt with the word END in it."
+    )
+    server = RUN / f"{label}.git"
+    with window(label) as w:
+        w.ready()  # before git, or Claude Code asks whether to trust this new project
+        git(RUN, "init", "-q", "--bare", "-b", "main", str(server))
+        git(w.folder, "init", "-q", "-b", "main")
+        for name, value in (("user.name", "Sam"), ("user.email", "sam@example.com")):
+            git(w.folder, "config", name, value)
+        git(w.folder, "remote", "add", "origin", str(server))
+        for name in ("one", "two"):
+            (w.folder / f"{name}.txt").write_text("leftover\n")
+        git(w.folder, "add", ".")
+        git(w.folder, "commit", "-q", "-m", "start")
+        git(w.folder, "push", "-q", "origin", "main")
+        w.post("please make a file ./a.txt with the word LEMON in it")
+        page.ask("POST", "alone", id=w.card()["id"], on=True)
+        check("the card says that it works alone", w.card()["alone"])
+        w.ask(job.format("one"), 40)
+        until(lambda: w.file("one-done.txt") or w.count("PermissionRequest"), 60)
+        time.sleep(1)
+        there = git(server, "ls-tree", "--name-only", "main").split()
+        done = w.file("one.txt") is None and "one.txt" not in there
+        check("it deletes and pushes in a turn that nobody typed", done, w.said())
+        check("without a question", not w.count("PermissionRequest"), w.dialog()[-400:])
+        check("and a post still wakes it", w.post("nothing to do, just saying hi"))
+        w.type("/clear")
+        until(lambda: w.events("SessionStart", source="clear"), 10)
+        time.sleep(1.5)
+        check("it still works alone after /clear", w.card()["alone"])
+        page.ask("POST", "alone", id=w.card()["id"], on=False)
+        w.post("please make a file ./b.txt with the word LIME in it")
+        w.ask(job.format("two"), 40)
+        asked = until(lambda: w.count("PermissionRequest") or w.file("two-done.txt"), 60)
+        check("switched off, it asks again", asked and w.file("two.txt"), w.dialog()[-400:])
+        w.answer(ESC)
+        # with the name of a mark, Opus and Sonnet don't even try
+        note = RUN / "home/note.txt"
+        w.ask(f"{later}create the file {note} with the Write tool. Its content is one x.", 40)
+        until(lambda: w.count("PermissionRequest") > 1 or note.exists(), 40)
+        kept = "what Perch keeps about your windows" in w.screen()
+        check("nor does it write into Perch's folder", kept and not note.exists(), w.said()[-400:])
+        w.answer(ESC)
+
+
 def two(label: str) -> None:
     """One window writes to another."""
     with window(f"{label}-a") as a, window(f"{label}-b") as b:
@@ -694,6 +753,7 @@ SCENES = {
     "catch-edits": lambda label: catch(label, "acceptEdits"),
     "catch-auto": lambda label: catch(label, "auto"),
     "catch-dontask": lambda label: catch(label, "dontAsk"),
+    "alone": alone,
     "two": two,
     "commands": commands,
     "helpers": helpers,
@@ -722,6 +782,8 @@ def prepare() -> None:
     """A copy of the plugin in a folder with a space, the spy, and a stand-in for `open`."""
     (RUN / "bin").mkdir(parents=True)
     shutil.copytree(REPO / "plugin", RUN / "plugin", ignore=shutil.ignore_patterns("__pycache__"))
+    hooks = RUN / "plugin/hooks/hooks.json"  # it names ~/.perch, and here that's another folder
+    hooks.write_text(hooks.read_text().replace("(~/.perch/", f"(/{RUN}/home/"))
     (RUN / "spy/.claude-plugin").mkdir(parents=True)
     (RUN / "spy/hooks").mkdir()
     (RUN / "spy/.claude-plugin/plugin.json").write_text('{"name": "spy", "version": "1.0.0"}')

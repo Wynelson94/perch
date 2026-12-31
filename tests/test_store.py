@@ -777,6 +777,7 @@ def test_private_hides_everything_but_name_and_state(store):
         "state": "waiting",
         "posts": "always",
         "private": True,
+        "alone": False,
     }
     assert "Client" not in str(store.snapshot()) and "folder1" not in str(store.snapshot())
     store.set_private(window["id"], False)

@@ -95,13 +95,21 @@ def test_the_catch_sees_every_tool_it_knows(tool):
 def test_the_catch_knows_no_other_tool():
     named = re.findall(r'"(\w+)"', re.search(r"def reason\(.*?\n\n\n", SOURCE, re.S)[0])
     tools = {name for name in named if name[0].isupper() and name != "SQL"}
-    assert tools == {tool for tool in CHECKED if "__" not in tool}
+    assert tools == {tool for tool in CHECKED if "__" not in tool} | {"Write", "Edit"}
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_the_catch_sees_what_is_written_into_perchs_own_folder(tool):
+    """And no other file: that would hold up a window at every edit."""
+    (hook,) = hooks_of("PreToolUse", tool)
+    assert runs(hook) == "catch" and hook["onFailure"] == "block"
+    assert hook["if"] == f"{tool}(~/.perch/**)"
 
 
 SOURCE = Path(catch.__file__).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["Read", "Edit", "WebFetch", "BashOutput", "MyBash", "Agent"])
+@pytest.mark.parametrize("tool", ["Read", "WebFetch", "BashOutput", "MyBash", "Agent"])
 def test_other_tools_are_not_held_up(tool):
     assert list(hooks_of("PreToolUse", tool)) == []
 

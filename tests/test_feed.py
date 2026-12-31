@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from perch import home, rules
+from perch import catch, home, rules
 from perch.feed import Feed
 from perch.store import Refused, Store
 
@@ -61,6 +61,63 @@ def test_a_window_that_joined_late_gets_the_rules_once(feed):
 def test_after_clear_the_rules_are_given_again(feed):
     start(feed, title="docs")
     assert "@docs" in start(feed, source="clear")["rules"]
+
+
+def test_the_owner_lets_a_window_work_alone(feed):
+    start(feed, title="docs")
+    (window,) = feed.state()["windows"]
+    assert window["alone"] is False and feed.turn(ME, "session", None) == {}
+    feed.page_alone(window["id"], True)
+    assert catch.works_alone(ME) and feed.state()["windows"][0]["alone"] is True
+    told = feed.turn(ME, "session", None)["rules"]  # it hears of it with its next prompt
+    assert told == rules.text("Sam", "docs", window["emoji"], alone=True)
+    assert feed.turn(ME, "session", None) == {}
+    assert start(feed, source="clear")["rules"] == told
+    feed.page_alone(window["id"], False)
+    assert not catch.works_alone(ME) and feed.state()["windows"][0]["alone"] is False
+    assert feed.turn(ME, "session", None)["rules"] == rules.text("Sam", "docs", window["emoji"])
+
+
+def test_a_private_window_shows_that_it_works_alone(feed):
+    start(feed, title="docs")
+    feed.private(ME, True)
+    feed.page_alone(feed.state()["windows"][0]["id"], True)
+    assert feed.state()["windows"][0]["alone"] is True
+
+
+@pytest.mark.parametrize("gone", ["closed", "left", "never there"])
+def test_only_a_window_on_the_page_can_work_alone(feed, gone):
+    start(feed, title="docs")
+    number = feed.state()["windows"][0]["id"] + (gone == "never there")
+    if gone == "closed":
+        feed.end(ME)
+    elif gone == "left":
+        feed.leave(ME)
+    with pytest.raises(Refused, match="no longer on the page"):
+        feed.page_alone(number, True)
+    assert not catch.works_alone(ME)
+
+
+def test_a_window_that_leaves_the_page_does_not_go_on_working_alone(feed):
+    """Nobody would see it there, and nobody could switch it off."""
+    start(feed, title="docs")
+    feed.page_alone(feed.state()["windows"][0]["id"], True)
+    feed.leave(ME)
+    assert not catch.works_alone(ME)
+    told = feed.join(ME, "a", "/work/app")["text"]
+    (window,) = feed.state()["windows"]
+    assert window["alone"] is False and told == rules.text("Sam", "docs", window["emoji"])
+
+
+def test_what_the_rules_say_about_working_alone():
+    """Only that part differs. The rest was measured in real windows, word for word."""
+    usual, alone = (rules.text("Sam", "docs", "🐦", alone=on).split("\n") for on in (False, True))
+    differ = [(a, b) for a, b in zip(usual, alone) if a != b]
+    assert len(usual) == len(alone) and len(differ) == 1
+    before, now = differ[0]
+    assert "deleting still needs Sam to type it" in before and "Works alone" not in before
+    assert 'Sam has turned on "Works alone" for this window' in now
+    assert "sending, publishing or deploying" in now and "deleting" not in now
 
 
 def test_windows_hear_that_the_person_has_another_name(feed):

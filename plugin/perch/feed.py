@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, rules, system, words
+from . import __version__, catch, rules, system, words
 from .home import home, remove
 from .store import ALL_AGENTS, FROM_HOOKS, PROMPTS, WINDOW_KINDS, Refused, Store
 
@@ -296,6 +296,7 @@ class Feed:
 
     def leave(self, pid: int) -> Reply:
         self.store.set_left(pid, True)
+        catch.set_alone(pid, False)  # nobody would see it, or could switch it off
         self._touch()
         said = "This window is off the feed. Posts still waiting for it are dropped."
         return {"text": f"{said} `perch join` brings it back."}
@@ -344,6 +345,7 @@ class Feed:
         me = self.store.window(pid) if pid is not None else None
         if me and not me["left"]:
             reply["window"] = f"@{me['name']} {me['emoji']}"
+            reply["alone"] = catch.works_alone(me["pid"])
         return {**reply, "pages": self._pages}
 
     # the page
@@ -372,7 +374,7 @@ class Feed:
                 self._last_life = time.monotonic()
 
     def state(self) -> Reply:
-        return self.store.snapshot(self._helped)
+        return self.store.snapshot(self._helped, catch.works_alone)
 
     def page_post(self, text: str, once: str | None = None) -> Reply:
         got = self.store.post(None, text, once)
@@ -396,6 +398,16 @@ class Feed:
 
     def page_private(self, id: int, on: bool) -> Reply:
         self.store.set_private(id, on)
+        self._touch()
+        return {}
+
+    def page_alone(self, id: int, on: bool) -> Reply:
+        """The window hears of it in the rules, with its next prompt."""
+        pid = self.store.pid_of(id)
+        if pid is None:
+            raise Refused("That window is no longer on the page.")
+        catch.set_alone(pid, on)
+        self.store.set_told(pid, False)
         self._touch()
         return {}
 
@@ -438,7 +450,8 @@ class Feed:
         return self.store.owner or "The owner"
 
     def _rules(self, window: dict[str, Any]) -> str:
-        return rules.text(self.store.owner, window["name"], window["emoji"], window["named"])
+        alone = catch.works_alone(window["pid"])
+        return rules.text(self.store.owner, window["name"], window["emoji"], window["named"], alone)
 
 
 def _left_over(file: Path) -> bool:

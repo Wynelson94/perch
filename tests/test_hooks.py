@@ -7,7 +7,7 @@ import os
 import time
 
 import pytest
-from perch import cli, client, hooks, rules, shapes, store
+from perch import catch, cli, client, hooks, rules, shapes, store
 from perch.home import home, run_file
 
 ME = os.getpid()
@@ -161,6 +161,16 @@ def test_the_catch_when_a_talk_begins(feed, source, before, after):
         run_file(ME, "posts").touch()
     begin(source)
     assert on() == on("posts") == after
+
+
+@pytest.mark.parametrize(
+    "source, stays",
+    [("startup", False), ("resume", False), ("fork", False), ("clear", True), ("compact", True)],
+)
+def test_a_window_works_alone_through_a_clear_but_no_other_window_or_talk_does(feed, source, stays):
+    catch.set_alone(ME, True)
+    begin(source)
+    assert catch.works_alone(ME) == stays
 
 
 def test_the_person_is_told_when_perch_cannot_start(monkeypatch):

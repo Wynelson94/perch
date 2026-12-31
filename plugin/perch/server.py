@@ -89,6 +89,7 @@ PAGE: dict[str, tuple[Callable[..., dict[str, Any]], Fields]] = {
     "clear": (Feed.page_clear, {"id": int}),
     "allow": (Feed.page_allow, {"id": int}),
     "private": (Feed.page_private, {"id": int, "on": bool}),
+    "alone": (Feed.page_alone, {"id": int, "on": bool}),
     "owner": (Feed.page_owner, {"name": str}),
     "alerts": (Feed.page_alerts, {"on": bool}),
 }

@@ -21,7 +21,7 @@ import chrome
 import pytest
 import webkit
 from made_up import BAKERY, SCOUT, TOTALS, TRAIL, fill
-from perch import server
+from perch import catch, server
 from perch.store import Refused
 
 SAFARI = os.environ.get("PERCH_BROWSER") == "webkit"
@@ -1086,15 +1086,45 @@ def test_a_paused_chat_can_go_on(run, visit):
 def test_a_window_can_be_made_private_and_back(run, visit):
     page = visit()
     page.click("#windows summary", "scout")
-    page.click("#windows > :nth-child(4) [role=switch]")
+    page.click("#windows > :nth-child(4) [data-does=private]")
     page.until("!" + shows("#windows > :nth-child(4)", "Compare three map services"))
     card = page.texts("#windows > *")[3]
     assert "scout" in card and "Private" in card and "map-research" not in card
     assert run.store.window(SCOUT)["private"]
     assert "PER TILE" not in page.text("#posts")
-    page.click("#windows > :nth-child(4) [role=switch]")
+    page.click("#windows > :nth-child(4) [data-does=private]")
     page.until(shows("#windows > :nth-child(4)", "Compare three map services"))
     assert "PER TILE" in page.text("#posts")
+
+
+def test_a_window_can_work_alone_and_stop_that_again(run, visit):
+    page, scout = visit(), "#windows > :nth-child(4)"
+    switch = f"document.querySelector('{scout} [data-does=alone]')"
+    assert "Works alone" not in page.text(f"{scout} summary")
+    page.click("#windows summary", "scout")
+    said = page.text(f"{scout} .more")
+    assert "push, merge and delete" in said and "home folder" in said and "goes live" in said
+    assert page.js(f"{switch}.getAttribute('aria-checked')") == "false"
+    page.click(f"{scout} [data-does=alone]")
+    page.until(shows(f"{scout} summary", "Works alone · Working"))
+    assert page.js(f"{switch}.getAttribute('aria-checked')") == "true"
+    assert page.js(f"{switch}.getAttribute('aria-label')") == "Works alone, scout"
+    assert catch.works_alone(SCOUT) and not catch.works_alone(TRAIL)
+    page.click(f"{scout} [data-does=alone]")
+    page.until("!" + shows(f"{scout} summary", "Works alone"))
+    assert not catch.works_alone(SCOUT)
+
+
+def test_a_card_says_that_its_window_works_alone_whatever_else_it_says(run, visit):
+    run.feed.page_alone(run.store.window(BAKERY)["id"], True)
+    run.feed.page_alone(run.store.window(TRAIL)["id"], True)
+    run.feed.private(TRAIL, True)
+    with run.minutes_ago(-20):  # nothing was heard for that long
+        page = visit()
+        bakery, trail, *others = page.texts("#windows summary")
+        assert "Works alone · No update for" in bakery
+        assert "Private · Works alone · Waiting on you" in trail
+        assert not any("Works alone" in other for other in others)
 
 
 def test_older_posts_of_a_window_go_too_when_it_becomes_private(run, visit):

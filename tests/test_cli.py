@@ -316,11 +316,20 @@ def test_the_status(feed, perch, perch_home):
 def test_the_status_says_which_window_this_is(feed, perch, monkeypatch):
     """Several windows in the same folder look alike on the page until they have a job."""
     assert perch("status")[1].endswith(f"This window is @docs {card(feed)['emoji']}.\n")
+    feed.page_alone(feed.state()["windows"][0]["id"], True)
+    assert perch("status")[1].endswith(f"@docs {card(feed)['emoji']}. It works alone.\n")
     feed.leave(ME)
     assert "This window" not in perch("status")[1]
     monkeypatch.delenv("CLAUDE_PID")
     code, out, _ = perch("status")
     assert code == 0 and "This window" not in out
+
+
+def test_no_command_lets_a_window_work_alone(feed, perch):
+    for words in (["alone"], ["alone", "on"], ["works-alone", "on"]):
+        code, _, err = perch(*words)
+        assert code == 1 and f"There is no perch {words[0]}." in err
+    assert not feed.state()["windows"][0]["alone"] and "alone" not in commands.HELP
 
 
 def test_the_status_when_it_does_not_run(perch, monkeypatch):

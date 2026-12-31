@@ -227,6 +227,12 @@ ASK = {
         *["A=push; git $A", "A=pu; git ${A}sh origin", "for a in fetch push; do git $a; done"],
         *["git --no-pager push -q", "git --git-dir=.git push", "git --git-dir .git push"],
         *["command git push -q", "env git push -q", "/usr/bin/git push -q", "git p\\\nush"],
+        *[
+            "trap 'git push' EXIT",
+            "trap 'cd web && git push' INT TERM",
+            'T=x; trap "git push $T" 0',
+        ],
+        *["git rebase --exec 'git push' main", "git submodule foreach git push --force"],
         *["git push -q origin +main", "git push --force", "git push origin --delete topic"],
         *["git push origin :topic", "git lfs push origin main", "cd x && git push"],
         *["git subtree push --prefix x origin main", "git commit -qm a && git push"],
@@ -234,6 +240,9 @@ ASK = {
     ],
     PUBLISHES: [
         *["npm publish", "pnpm publish", "yarn npm publish", "yarn publish", "bun publish"],
+        *["git rebase -i --exec 'npm publish' main", "git rebase --exec='npm publish' main"],
+        *["git rebase -x 'npm test' -x 'npm publish' main", "git bisect run npm publish"],
+        *["git bisect run sh -c 'npm test; npm publish'", "trap 'npm publish' EXIT"],
         *["npm unpublish x", "npm run deploy", "npm run deploy:prod", "yarn deploy", "make deploy"],
         *[
             "npx vercel --prod",
@@ -711,6 +720,9 @@ PASS = [
     *['eval "$(ssh-agent -s)"', "source <(kubectl completion zsh)", "source .venv/bin/activate"],
     *["yq 'del(.a)' x.yaml", "curl -s https://x.dev/api | jq '.[] | select(.kind==\"delete\")'"],
     *["trap 'rm -rf \"$T\"' EXIT", "npm run dev -- --port 3000", "docker exec -it web bash"],
+    *["trap - EXIT", "trap", "trap 'kill $(jobs -p)' EXIT", "trap cleanup EXIT; ls"],
+    *["git rebase --exec 'npm test' main", "git bisect run npm test", "git bisect run ./try.sh"],
+    *["git rebase -x", "git bisect run", "git submodule foreach", "git rebase --exec= main"],
     *[
         "A='$A x'; ls",
         "tmux new-session -d -s x 'npm run dev'",

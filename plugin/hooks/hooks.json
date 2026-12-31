@@ -66,6 +66,30 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "if": "Write(~/.perch/**)",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set \"\\\"; exit # PowerShell stops here\"; p=\"${CLAUDE_PLUGIN_ROOT}/bin/perch\"; [ ! -x \"$p\" ] || exec \"$p\" catch",
+            "if": "Edit(~/.perch/**)",
+            "timeout": 120,
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PreSkillShellCommand": [

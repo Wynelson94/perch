@@ -206,7 +206,8 @@ def _status(words: Words) -> str:
         f"Its data is in {home.home()}.",
     ]
     if got.get("window"):
-        lines.append(f"This window is {got['window']}.")
+        alone = " It works alone." if got.get("alone") else ""
+        lines.append(f"This window is {got['window']}.{alone}")
     return "\n".join(lines)
 
 
