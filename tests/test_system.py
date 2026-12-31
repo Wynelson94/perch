@@ -140,6 +140,7 @@ def test_os_kill_is_used_in_one_place_only():
 
 def test_the_page_opens_in_its_own_window_when_a_browser_can(monkeypatch):
     started, opened = [], []
+    monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(system, "app_window_command", lambda url: ["browser", f"--app={url}"])
     monkeypatch.setattr(system.subprocess, "Popen", lambda args, **k: started.append((args, k)))
     monkeypatch.setattr(webbrowser, "open", opened.append)
@@ -166,6 +167,7 @@ def test_without_a_screen_no_browser_takes_the_terminal(monkeypatch, screen):
 
 def test_the_page_opens_in_a_normal_tab_otherwise(monkeypatch):
     opened = []
+    monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(system, "app_window_command", lambda url: None)
     monkeypatch.setattr(webbrowser, "open", opened.append)
     system.open_page("http://127.0.0.1:1/#x")

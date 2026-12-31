@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from perch import client, home, server, system
@@ -381,8 +382,11 @@ def test_the_helper_takes_the_place_of_the_shell(running, programs, launcher):
         assert it.stdout.readline() == "Sam, on the Perch page: @docs hello\n".replace(
             "Sam", "The owner"
         )
-        shown = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(it.pid)], text=True,
-                               capture_output=True).stdout  # fmt: skip
+        if sys.platform == "linux":  # a small one has no ps
+            shown = Path(f"/proc/{it.pid}/cmdline").read_text().replace("\0", " ")
+        else:
+            ps = ["/bin/ps", "-o", "command=", "-p", str(it.pid)]
+            shown = subprocess.run(ps, capture_output=True, text=True).stdout
         assert "main.py listen" in shown and "/bin/sh" not in shown
     finally:
         it.kill()
